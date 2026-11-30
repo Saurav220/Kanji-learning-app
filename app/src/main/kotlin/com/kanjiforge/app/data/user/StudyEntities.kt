@@ -28,6 +28,9 @@ data class ReviewEntity(
     val lastReviewedAt: Long,
     val firstReviewedAt: Long,
     val lastRating: String,
+    val stability: Double? = null,
+    val difficulty: Double? = null,
+    val lapses: Int = 0,
 )
 
 @Entity(tableName = "sessions", primaryKeys = ["id"], indices = [Index("finishedAt")])

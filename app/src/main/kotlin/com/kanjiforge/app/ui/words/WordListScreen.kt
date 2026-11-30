@@ -179,7 +179,7 @@ fun WordListScreen(
                 item(key = "word-empty") { EmptyMessage("No words found", "Try a shorter query or change the filters.") }
             }
 
-            itemsIndexed(itemRows, key = { _, row -> row.first().id }) { _, row ->
+            itemsIndexed(itemRows, key = { _, row -> row.first().id }, contentType = { _, _ -> "word-row" }) { _, row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -72,8 +72,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 class TodayViewModel(studyCatalog: StudyCatalog) : ViewModel() {
-    val state: StateFlow<TodayDashboardState> = studyCatalog.observeTodayDashboard()
-        .stateIn(viewModelScope, SharingStarted.Lazily, TodayDashboardState.Loading)
+    val uiState: StateFlow<TodayDashboardState> = studyCatalog.observeTodayDashboard()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TodayDashboardState.Loading)
 }
 
 @Composable
@@ -85,7 +85,7 @@ fun TodayScreen(
     onBeginnerKanji: () -> Unit,
     onProgress: () -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     when (val current = state) {
         TodayDashboardState.Loading -> {

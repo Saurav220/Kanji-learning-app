@@ -22,6 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.packInts
+import androidx.compose.ui.util.unpackInt1
+import androidx.compose.ui.util.unpackInt2
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 
 @Composable
@@ -92,16 +95,18 @@ fun AutoLoadMoreEffect(
     threshold: Int = 8,
     onLoadMore: () -> Unit,
 ) {
+    if (!enabled) return
     val currentOnLoadMore by rememberUpdatedState(onLoadMore)
-    LaunchedEffect(listState, enabled, threshold) {
-        if (!enabled) return@LaunchedEffect
+    LaunchedEffect(listState, threshold) {
         var triggeredForCount = -1
         snapshotFlow {
             val layoutInfo = listState.layoutInfo
             val totalItems = layoutInfo.totalItemsCount
             val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            totalItems to lastVisible
-        }.collect { (totalItems, lastVisible) ->
+            packInts(totalItems, lastVisible)
+        }.collect { packed ->
+            val totalItems = unpackInt1(packed)
+            val lastVisible = unpackInt2(packed)
             if (totalItems > 0 && lastVisible >= totalItems - 1 - threshold && triggeredForCount != totalItems) {
                 triggeredForCount = totalItems
                 currentOnLoadMore()

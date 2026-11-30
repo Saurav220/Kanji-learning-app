@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **App-level MVVM state holder**: Added `AppViewModel` and `AppUiState` to manage catalog bootstrap state, theme/study preferences, and Quiz Focus picker state outside composables.
+- **FSRS-5 Spaced Repetition Scheduler**: Replaced the fixed-multiplier heuristic in `ReviewScheduler` with the official 19-parameter FSRS-5 DSR (Difficulty, Stability, Retrievability) model featuring a power-law forgetting curve (90% target retention), elapsed-time overdue recall bonuses, partial post-lapse stability retention, same-day short-term stability updates, and linear-damped difficulty with mean reversion.
+- **Room database migration (`1 -> 2`) & backup support**: Added `stability`, `difficulty`, and `lapses` fields to `ReviewRecord`, `ReviewEntity`, `AppDatabase.MIGRATION_1_2`, and v2 JSON backups (with full backward compatibility for legacy records and backups).
+- **R8 release minification & resource shrinking**: Configured `isMinifyEnabled = true`, `isShrinkResources = true`, `proguard-android-optimize.txt`, and a minimal `app/proguard-rules.pro` (reducing `arm64-v8a` APK size from 104.67 MB debug to 86.31 MB release).
+- **Unit tests**: Added `ViewModelUdfTest` (5 ViewModel `StateFlow` / UDF tests) and `ReviewSchedulerTest` (7 FSRS-5 scheduling, forgetting curve, lapse, and legacy-migration tests).
 - **Quiz Focus picker on Multiple-Choice Quiz launch**: Added `QuizFocusPickerDialog` for 1-tap selection across all five focuses (*Meanings*, *Readings*, *Vocabulary*, *Sentences*, and *Mixed questions*) with a *Last used* badge when launching from Today or Study.
 - **Inline Quiz Focus selector**: Added expandable *Quiz focus* filter chips inside `StudyModePickerDialog` when *Multiple choice* is chosen from Sequence Sets or Collections.
 - **Session header focus indicator**: Displayed the active Quiz Focus in the study session header (for example, `Multiple choice · Meanings`).
@@ -15,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Unit tests**: Added coverage for explicit `quizPrompt` route round-trips, session `quizFocus` preference overrides, and missing-data fallback prompt resolution.
 
 ### Changed
+- **Layered MVVM & Unidirectional Data Flow (UDF)**: Unified screen ViewModels (`TodayViewModel`, `ProgressViewModel`, `StudySequencesViewModel`, `StudyLevelsViewModel`, `StudySetsViewModel`, `SettingsViewModel`, `KanjiListViewModel`, `KanjiDetailViewModel`, `WordDetailViewModel`, `CollectionsViewModel`, `CollectionDetailViewModel`, `KanaLibraryViewModel`, `RadicalsLibraryViewModel`, `OutlierLibraryViewModel`, `StudySessionViewModel`) around `StateFlow` `uiState` with `SharingStarted.WhileSubscribed(5_000)`. Removed `suspend` ViewModel calls and UI callbacks from `CollectionPickerButton`, detail/collection screens, and `StudySessionScreen`, replaced `LifecycleEventObserver` with `LifecycleResumeEffect`, injected `ioDispatcher` into `SettingsViewModel`, and added one-shot snackbar consumption.
+- **Jetpack Compose performance**: Migrated `KanjiDrawingPad` to `Modifier.drawWithCache` + `Path.rewind()` + snapshotted point reads; eliminated per-scroll `Pair` allocations in `AutoLoadMoreEffect` via `packInts` and guarded inactive effects; replaced non-suspending `LaunchedEffect` in `StrokeOrderPlayer` with `SideEffect`; added explicit `contentType` alongside stable `key`s across all `LazyColumn` and `LazyVerticalGrid` lists.
 - **Default Quiz Focus**: Changed the fresh-install and backup-import fallback default from `MIXED` to `MEANING`.
 - **Synced preference memory**: Persisted the selected Quiz Focus back to `StudyPreferences` on quiz launch and relabeled the Settings dropdown to *Default quiz focus*.
 - **Consistent terminology**: Renamed *Quick quiz* to *Multiple choice* on the Today and Progress screens.

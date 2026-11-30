@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -120,13 +121,15 @@ fun rememberStrokePlaybackController(
     val controller = remember(resetKey) {
         StrokePlaybackController(initialTotalStrokes = totalStrokes, initialShowGuide = initialShowGuide)
     }
-    LaunchedEffect(resetKey, totalStrokes) {
+    SideEffect {
         controller.syncStrokeCount(totalStrokes, initialShowGuide)
     }
-    LaunchedEffect(resetKey, controller.state.isPlaying, totalStrokes) {
-        while (controller.state.isPlaying && totalStrokes > 0) {
-            delay(stepDelayMs)
-            controller.state = controller.state.onTick()
+    if (controller.state.isPlaying && totalStrokes > 0) {
+        LaunchedEffect(resetKey, totalStrokes, stepDelayMs) {
+            while (controller.state.isPlaying && totalStrokes > 0) {
+                delay(stepDelayMs)
+                controller.state = controller.state.onTick()
+            }
         }
     }
     return controller

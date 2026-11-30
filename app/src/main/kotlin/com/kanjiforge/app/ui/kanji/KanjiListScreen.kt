@@ -63,13 +63,21 @@ import com.kanjiforge.app.ui.components.KanjiListRow
 import com.kanjiforge.app.ui.components.ScreenHeading
 import com.kanjiforge.app.ui.components.SearchBarField
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
+import com.kanjiforge.app.ui.search.PagedSearchState
 import com.kanjiforge.app.ui.search.PagedSearchViewModel
 import com.kanjiforge.app.ui.search.SearchPhase
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class KanjiListUiState(
+    val search: PagedSearchState<KanjiFilter, KanjiSummary>,
+    val radicals: List<RadicalSummary> = emptyList(),
+)
 
 class KanjiListViewModel(
     initialGrade: Int?,
@@ -82,12 +90,22 @@ class KanjiListViewModel(
         studyCatalog.searchKanjiPage(query, filter, offset, limit)
     },
 ) {
-    private val _radicals = MutableStateFlow<List<RadicalSummary>>(emptyList())
-    val radicals: StateFlow<List<RadicalSummary>> = _radicals.asStateFlow()
+    private val radicalsFlow = MutableStateFlow<List<RadicalSummary>>(emptyList())
+
+    val uiState: StateFlow<KanjiListUiState> = combine(
+        state,
+        radicalsFlow,
+    ) { searchState, radicals ->
+        KanjiListUiState(search = searchState, radicals = radicals)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = KanjiListUiState(search = state.value),
+    )
 
     init {
         viewModelScope.launch {
-            _radicals.value = runCatching { reference.listAllRadicals() }.getOrDefault(emptyList())
+            radicalsFlow.value = runCatching { reference.listAllRadicals() }.getOrDefault(emptyList())
         }
     }
 }
@@ -97,8 +115,9 @@ fun KanjiListScreen(
     viewModel: KanjiListViewModel,
     onOpen: (Int) -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val radicals by viewModel.radicals.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val state = uiState.search
+    val radicals = uiState.radicals
     val listState = rememberLazyListState()
     val haptics = rememberKanjiHaptics()
     val colors = KanjiForgeTheme.colors
@@ -240,7 +259,7 @@ fun KanjiListScreen(
                 item(key = "kanji-empty") { EmptyMessage("No characters found", "Try another spelling or remove a filter.") }
             }
 
-            itemsIndexed(itemRows, key = { _, row -> row.first().code }) { _, row ->
+            itemsIndexed(itemRows, key = { _, row -> row.first().code }, contentType = { _, _ -> "kanji-row" }) { _, row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -414,7 +433,7 @@ private fun RadicalPickerDialog(
                             onClick = { onSelect(null) },
                         )
                     }
-                    items(filtered, key = { it.code }) { item ->
+                    items(filtered, key = { it.code }, contentType = { "radical-option" }) { item ->
                         val label = buildString {
                             append(item.meaning.ifBlank { "Radical ${item.sequence ?: item.code}" })
                             if (item.reading.isNotBlank()) append(" (${item.reading})")

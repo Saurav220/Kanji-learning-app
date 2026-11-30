@@ -49,7 +49,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,12 +60,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -126,18 +122,33 @@ import com.kanjiforge.app.ui.words.WordListViewModel
 import kotlinx.coroutines.launch
 
 @Composable
-fun KanjiForgeApp(container: AppContainer) {
-    val bootstrapState by container.catalogBootstrap.state.collectAsStateWithLifecycle()
-    when (val current = bootstrapState) {
+fun KanjiForgeApp(
+    container: AppContainer,
+    uiState: AppUiState,
+    onRetryBootstrap: () -> Unit,
+    onRequestQuizFocus: (SessionSpec) -> Unit,
+    onDismissQuizFocus: () -> Unit,
+    onUpdateQuizPrompt: (QuizPrompt) -> Unit,
+) {
+    when (val current = uiState.bootstrapState) {
         is CatalogBootstrapState.Copying,
         CatalogBootstrapState.Verifying,
         is CatalogBootstrapState.Failed,
-        -> CatalogSetupScreen(current, onRetry = container.catalogBootstrap::retry)
+        -> CatalogSetupScreen(current, onRetry = onRetryBootstrap)
 
         is CatalogBootstrapState.Ready -> {
             val studyCatalog = remember(current.catalog) { container.studyCatalogFor(current.catalog) }
             CompositionLocalProvider(LocalSpeechSpeaker provides container.speechSpeaker) {
-                AppShell(container = container, reference = current.catalog, studyCatalog = studyCatalog)
+                AppShell(
+                    container = container,
+                    reference = current.catalog,
+                    studyCatalog = studyCatalog,
+                    preferences = uiState.preferences,
+                    pendingQuizSpec = uiState.pendingQuizSpec,
+                    onRequestQuizFocus = onRequestQuizFocus,
+                    onDismissQuizFocus = onDismissQuizFocus,
+                    onUpdateQuizPrompt = onUpdateQuizPrompt,
+                )
             }
         }
     }
@@ -149,16 +160,15 @@ private fun AppShell(
     container: AppContainer,
     reference: ReferenceCatalog,
     studyCatalog: com.kanjiforge.app.domain.StudyCatalog,
+    preferences: StudyPreferences,
+    pendingQuizSpec: SessionSpec?,
+    onRequestQuizFocus: (SessionSpec) -> Unit,
+    onDismissQuizFocus: () -> Unit,
+    onUpdateQuizPrompt: (QuizPrompt) -> Unit,
 ) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, studyCatalog) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                studyCatalog.refreshClock()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    LifecycleResumeEffect(studyCatalog) {
+        studyCatalog.refreshClock()
+        onPauseOrDispose { }
     }
 
     val navController = rememberNavController()
@@ -173,17 +183,13 @@ private fun AppShell(
     val reduceMotion = rememberReduceMotion()
     val scope = rememberCoroutineScope()
     var sessionExitHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val preferences by container.studyStore.preferences.collectAsStateWithLifecycle(initialValue = StudyPreferences())
-    var pendingQuizSpec by remember { mutableStateOf<SessionSpec?>(null) }
 
     fun launchSession(mode: SessionMode, spec: SessionSpec, quizFocus: QuizPrompt? = null) {
         if (mode == SessionMode.QUIZ && quizFocus != null) {
-            scope.launch {
-                container.studyStore.updatePreferences { it.copy(quizPrompt = quizFocus) }
-            }
+            onUpdateQuizPrompt(quizFocus)
             navController.navigate(StudySessionRoute.from(mode, spec, quizFocus))
         } else if (mode == SessionMode.QUIZ) {
-            pendingQuizSpec = spec
+            onRequestQuizFocus(spec)
         } else {
             navController.navigate(StudySessionRoute.from(mode, spec))
         }
@@ -247,7 +253,7 @@ private fun AppShell(
                                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                                         )
                                     }
-                                    items(sectionItems, key = { it.key.name }) { item ->
+                                    items(sectionItems, key = { it.key.name }, contentType = { "drawer-item" }) { item ->
                                         NavigationDrawerItem(
                                             label = { Text(item.label, style = MaterialTheme.typography.titleSmall) },
                                             selected = drawerSelection == item.key,
@@ -629,10 +635,9 @@ private fun AppShell(
                             QuizFocusPickerDialog(
                                 currentFocus = preferences.quizPrompt,
                                 onSelectFocus = { focus ->
-                                    pendingQuizSpec = null
                                     launchSession(SessionMode.QUIZ, spec, focus)
                                 },
-                                onDismiss = { pendingQuizSpec = null },
+                                onDismiss = onDismissQuizFocus,
                             )
                         }
                     }

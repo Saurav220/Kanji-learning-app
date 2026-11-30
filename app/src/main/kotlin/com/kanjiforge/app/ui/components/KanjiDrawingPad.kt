@@ -1,10 +1,10 @@
 package com.kanjiforge.app.ui.components
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -135,39 +136,44 @@ fun KanjiDrawingPad(
             }
         }
 
-    Canvas(modifier = padModifier) {
-        val gridWidth = 1.dp.toPx()
-        val diagonalColor = colors.canvasGrid.copy(alpha = colors.canvasGrid.alpha * 0.45f)
-        drawLine(diagonalColor, Offset.Zero, Offset(size.width, size.height), gridWidth, pathEffect = dashEffect)
-        drawLine(diagonalColor, Offset(size.width, 0f), Offset(0f, size.height), gridWidth, pathEffect = dashEffect)
-        drawLine(colors.canvasGrid, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), gridWidth, pathEffect = dashEffect)
-        drawLine(colors.canvasGrid, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), gridWidth, pathEffect = dashEffect)
+    Box(
+        modifier = padModifier.drawWithCache {
+            val gridWidth = 1.dp.toPx()
+            val diagonalColor = colors.canvasGrid.copy(alpha = colors.canvasGrid.alpha * 0.45f)
+            val strokePx = 6.dp.toPx()
+            val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val dotRadius = strokePx / 2f
 
-        val strokePx = 6.dp.toPx()
-        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val dotRadius = strokePx / 2f
+            onDrawBehind {
+                drawLine(diagonalColor, Offset.Zero, Offset(size.width, size.height), gridWidth, pathEffect = dashEffect)
+                drawLine(diagonalColor, Offset(size.width, 0f), Offset(0f, size.height), gridWidth, pathEffect = dashEffect)
+                drawLine(colors.canvasGrid, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), gridWidth, pathEffect = dashEffect)
+                drawLine(colors.canvasGrid, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), gridWidth, pathEffect = dashEffect)
 
-        cachedCompleted.forEach { stroke ->
-            when (stroke) {
-                is CachedStroke.Dot -> drawCircle(colors.drawingInk, radius = dotRadius, center = stroke.center)
-                is CachedStroke.Curve -> drawPath(stroke.path, colors.drawingInk, style = strokeStyle)
+                for (i in cachedCompleted.indices) {
+                    when (val stroke = cachedCompleted[i]) {
+                        is CachedStroke.Dot -> drawCircle(colors.drawingInk, radius = dotRadius, center = stroke.center)
+                        is CachedStroke.Curve -> drawPath(stroke.path, colors.drawingInk, style = strokeStyle)
+                    }
+                }
+
+                val pointsSnapshot = livePoints.toList()
+                val activeCount = pointsSnapshot.size
+                if (activeCount == 1) {
+                    val pt = pointsSnapshot[0]
+                    drawCircle(
+                        color = colors.drawingInk,
+                        radius = dotRadius,
+                        center = Offset(pt.x * size.width, pt.y * size.height),
+                    )
+                } else if (activeCount > 1) {
+                    liveStrokePath.rewind()
+                    populateSmoothPath(liveStrokePath, pointsSnapshot, size.width, size.height)
+                    drawPath(liveStrokePath, colors.drawingInk, style = strokeStyle)
+                }
             }
-        }
-
-        val activeCount = livePoints.size
-        if (activeCount == 1) {
-            val pt = livePoints[0]
-            drawCircle(
-                color = colors.drawingInk,
-                radius = dotRadius,
-                center = Offset(pt.x * size.width, pt.y * size.height),
-            )
-        } else if (activeCount > 1) {
-            liveStrokePath.reset()
-            populateSmoothPath(liveStrokePath, livePoints, size.width, size.height)
-            drawPath(liveStrokePath, colors.drawingInk, style = strokeStyle)
-        }
-    }
+        },
+    )
 }
 
 private fun populateSmoothPath(

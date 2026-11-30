@@ -38,6 +38,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,41 +73,73 @@ import com.kanjiforge.app.ui.study.StudyModePickerDialog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 
+data class CollectionsUiState(
+    val content: CollectionsState = CollectionsState.Loading,
+    val draftName: String = "",
+    val statusMessage: Pair<Boolean, String>? = null,
+)
+
 class CollectionsViewModel(
     private val studyCatalog: StudyCatalog,
 ) : ViewModel() {
-    val state: StateFlow<CollectionsState> = studyCatalog.observeCollections()
-        .stateIn(viewModelScope, SharingStarted.Lazily, CollectionsState.Loading)
+    private val draftName = MutableStateFlow("")
+    private val statusMessage = MutableStateFlow<Pair<Boolean, String>?>(null)
 
-    private val _statusMessage = MutableStateFlow<Pair<Boolean, String>?>(null)
-    val statusMessage: StateFlow<Pair<Boolean, String>?> = _statusMessage.asStateFlow()
+    val uiState: StateFlow<CollectionsUiState> = combine(
+        studyCatalog.observeCollections(),
+        draftName,
+        statusMessage,
+    ) { content, name, message ->
+        CollectionsUiState(
+            content = content,
+            draftName = name,
+            statusMessage = message,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionsUiState())
 
-    fun createFromFavorites(name: String, onCreated: () -> Unit) {
+    fun onDraftNameChange(value: String) {
+        draftName.value = value
+    }
+
+    fun createFromFavorites() {
+        val name = draftName.value.trim()
+        if (name.isEmpty()) return
         viewModelScope.launch {
             runCatching { studyCatalog.createCollectionFromFavorites(name) }
                 .onSuccess {
-                    _statusMessage.value = true to "Collection created from saved items."
-                    onCreated()
+                    draftName.value = ""
+                    statusMessage.value = true to "Collection created from saved items."
                 }
                 .onFailure {
-                    _statusMessage.value = false to (it.message ?: "Could not create collection.")
+                    statusMessage.value = false to (it.message ?: "Could not create collection.")
                 }
         }
     }
 }
 
+data class CollectionDetailUiState(
+    val content: CollectionDetailState = CollectionDetailState.Loading,
+    val isDeleted: Boolean = false,
+)
+
 class CollectionDetailViewModel(
     private val setId: String,
     private val studyCatalog: StudyCatalog,
 ) : ViewModel() {
-    val state: StateFlow<CollectionDetailState> = studyCatalog.observeCollectionDetail(setId)
-        .stateIn(viewModelScope, SharingStarted.Lazily, CollectionDetailState.Loading)
+    private val isDeleted = MutableStateFlow(false)
+
+    val uiState: StateFlow<CollectionDetailUiState> = combine(
+        studyCatalog.observeCollectionDetail(setId),
+        isDeleted,
+    ) { content, deleted ->
+        CollectionDetailUiState(content = content, isDeleted = deleted)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionDetailUiState())
 
     fun moveMember(type: ReviewType, itemId: String, direction: Int) {
         viewModelScope.launch {
@@ -126,11 +159,15 @@ class CollectionDetailViewModel(
         }
     }
 
-    fun deleteSet(onDeleted: () -> Unit) {
+    fun deleteSet() {
         viewModelScope.launch {
             studyCatalog.deleteCollection(setId)
-            onDeleted()
+            isDeleted.value = true
         }
+    }
+
+    fun onDeletionHandled() {
+        isDeleted.value = false
     }
 }
 
@@ -139,11 +176,11 @@ fun CollectionsScreen(
     viewModel: CollectionsViewModel,
     onOpenCollection: (String) -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val haptics = rememberKanjiHaptics()
-    var name by remember { mutableStateOf("") }
+    val name = uiState.draftName
+    val statusMessage = uiState.statusMessage
 
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
@@ -158,7 +195,7 @@ fun CollectionsScreen(
             )
         }
 
-        when (val current = state) {
+        when (val current = uiState.content) {
             CollectionsState.Loading -> {
                 item(key = "collections-loading") {
                     Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
@@ -172,7 +209,7 @@ fun CollectionsScreen(
                     if (name.isNotBlank() && hasSaved) {
                         focusManager.clearFocus()
                         haptics(KanjiHaptic.CONFIRM)
-                        viewModel.createFromFavorites(name) { name = "" }
+                        viewModel.createFromFavorites()
                     }
                 }
                 item(key = "collections-create") {
@@ -181,14 +218,14 @@ fun CollectionsScreen(
                             SectionLabel("Create from saved items")
                             OutlinedTextField(
                                 value = name,
-                                onValueChange = { name = it },
+                                onValueChange = viewModel::onDraftNameChange,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Collection name") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 trailingIcon = if (name.isNotEmpty()) {
                                     {
-                                        IconButton(onClick = { name = "" }) {
+                                        IconButton(onClick = { viewModel.onDraftNameChange("") }) {
                                             Icon(Icons.Outlined.Close, contentDescription = "Clear name")
                                         }
                                     }
@@ -230,7 +267,7 @@ fun CollectionsScreen(
                     item(key = "collections-list-label") {
                         SectionLabel("Your lists", badge = current.sets.size.toString(), modifier = Modifier.padding(top = 4.dp))
                     }
-                    itemsIndexed(current.sets, key = { _, set -> set.id }) { _, set ->
+                    itemsIndexed(current.sets, key = { _, set -> set.id }, contentType = { _, _ -> "collection-summary" }) { _, set ->
                         val date = Instant.ofEpochMilli(set.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
                         ForgeCard(onClick = { onOpenCollection(set.id) }) {
                             Row(
@@ -266,7 +303,7 @@ fun CollectionDetailScreen(
     onOpenWord: (Long) -> Unit,
     onDeleted: () -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
     val haptics = rememberKanjiHaptics()
@@ -275,7 +312,14 @@ fun CollectionDetailScreen(
     var selectedMode by remember { mutableStateOf(SessionMode.CARDS) }
     var selectedQuizFocus by remember { mutableStateOf(defaultQuizFocus) }
 
-    when (val current = state) {
+    LaunchedEffect(uiState.isDeleted) {
+        if (uiState.isDeleted) {
+            viewModel.onDeletionHandled()
+            onDeleted()
+        }
+    }
+
+    when (val current = uiState.content) {
         CollectionDetailState.Loading -> {
             Box(Modifier.fillMaxSize().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
@@ -339,7 +383,7 @@ fun CollectionDetailScreen(
                         EmptyMessage("This collection is empty", "Add a kanji or word from its detail page.", icon = Icons.Outlined.Bookmarks)
                     }
                 } else {
-                    itemsIndexed(current.members, key = { _, member -> "${member.type}:${member.itemId}" }) { index, member ->
+                    itemsIndexed(current.members, key = { _, member -> "${member.type}:${member.itemId}" }, contentType = { _, member -> member.type }) { index, member ->
                         CollectionMemberRow(
                             member = member,
                             index = index,
@@ -384,7 +428,7 @@ fun CollectionDetailScreen(
                             onClick = {
                                 haptics(KanjiHaptic.HEAVY)
                                 confirmDelete = false
-                                viewModel.deleteSet(onDeleted)
+                                viewModel.deleteSet()
                             },
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) { Text("Delete", color = MaterialTheme.colorScheme.error) }

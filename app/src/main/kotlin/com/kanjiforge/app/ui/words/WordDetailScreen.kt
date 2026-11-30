@@ -56,17 +56,30 @@ import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.SectionLabel
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class WordDetailUiState(
+    val content: WordDetailState = WordDetailState.Loading,
+    val collectionError: String? = null,
+)
 
 class WordDetailViewModel(
     val id: Long,
     private val studyCatalog: StudyCatalog,
 ) : ViewModel() {
-    val state: StateFlow<WordDetailState> = studyCatalog.observeWordDetail(id)
-        .stateIn(viewModelScope, SharingStarted.Lazily, WordDetailState.Loading)
+    private val collectionError = MutableStateFlow<String?>(null)
+
+    val uiState: StateFlow<WordDetailUiState> = combine(
+        studyCatalog.observeWordDetail(id),
+        collectionError,
+    ) { content, error ->
+        WordDetailUiState(content = content, collectionError = error)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WordDetailUiState())
 
     fun toggleFavorite(save: Boolean) {
         viewModelScope.launch {
@@ -74,12 +87,30 @@ class WordDetailViewModel(
         }
     }
 
-    suspend fun setCollectionMembership(setId: String, member: Boolean) {
-        studyCatalog.setCollectionMembership(setId, ReviewType.WORD, id.toString(), member)
+    fun setCollectionMembership(setId: String, member: Boolean) {
+        viewModelScope.launch {
+            collectionError.value = null
+            runCatching {
+                studyCatalog.setCollectionMembership(setId, ReviewType.WORD, id.toString(), member)
+            }.onFailure {
+                collectionError.value = it.message ?: "Could not update collection."
+            }
+        }
     }
 
-    suspend fun createCollection(name: String) {
-        studyCatalog.createCollectionWithItem(name, ReviewType.WORD, id.toString())
+    fun createCollection(name: String) {
+        viewModelScope.launch {
+            collectionError.value = null
+            runCatching {
+                studyCatalog.createCollectionWithItem(name, ReviewType.WORD, id.toString())
+            }.onFailure {
+                collectionError.value = it.message ?: "Could not create the collection."
+            }
+        }
+    }
+
+    fun clearCollectionError() {
+        collectionError.value = null
     }
 }
 
@@ -88,7 +119,7 @@ class WordDetailViewModel(
 fun WordDetailScreen(
     viewModel: WordDetailViewModel,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberKanjiHaptics()
     val snackbarHostState = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
@@ -99,7 +130,7 @@ fun WordDetailScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        when (val current = state) {
+        when (val current = uiState.content) {
             WordDetailState.Loading -> {
                 item {
                     Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
@@ -249,8 +280,10 @@ fun WordDetailScreen(
                         }
                         CollectionPickerButton(
                             choices = current.collectionChoices,
-                            onToggleCollection = { setId, member -> viewModel.setCollectionMembership(setId, member) },
-                            onCreateCollection = { name -> viewModel.createCollection(name) },
+                            errorMessage = uiState.collectionError,
+                            onToggleCollection = viewModel::setCollectionMembership,
+                            onCreateCollection = viewModel::createCollection,
+                            onDismissError = viewModel::clearCollectionError,
                             modifier = Modifier.weight(1f),
                         )
                     }

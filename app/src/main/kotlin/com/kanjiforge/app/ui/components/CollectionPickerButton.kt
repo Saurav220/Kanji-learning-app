@@ -32,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,28 +40,27 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.kanjiforge.app.domain.CollectionChoice
-import kotlinx.coroutines.launch
 
 @Composable
 fun CollectionPickerButton(
     choices: List<CollectionChoice>,
-    onToggleCollection: suspend (setId: String, member: Boolean) -> Unit,
-    onCreateCollection: suspend (name: String) -> Unit,
+    onToggleCollection: (setId: String, member: Boolean) -> Unit,
+    onCreateCollection: (name: String) -> Unit,
+    errorMessage: String? = null,
+    onDismissError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val haptics = rememberKanjiHaptics()
     var showingDialog by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val memberCount = choices.count { it.containsItem }
     OutlinedButton(
         onClick = {
             haptics(KanjiHaptic.TAP)
+            onDismissError()
             showingDialog = true
-            errorMessage = null
         },
         shape = RoundedCornerShape(14.dp),
         modifier = modifier.heightIn(min = 48.dp),
@@ -74,24 +72,19 @@ fun CollectionPickerButton(
 
     if (showingDialog) {
         val submitCreate = {
-            if (collectionName.isNotBlank()) {
+            val trimmed = collectionName.trim()
+            if (trimmed.isNotEmpty()) {
                 focusManager.clearFocus()
-                scope.launch {
-                    errorMessage = null
-                    runCatching { onCreateCollection(collectionName) }
-                        .onSuccess {
-                            haptics(KanjiHaptic.CONFIRM)
-                            collectionName = ""
-                        }
-                        .onFailure {
-                            haptics(KanjiHaptic.REJECT)
-                            errorMessage = it.message ?: "Could not create the collection."
-                        }
-                }
+                haptics(KanjiHaptic.CONFIRM)
+                onCreateCollection(trimmed)
+                collectionName = ""
             }
         }
         AlertDialog(
-            onDismissRequest = { showingDialog = false },
+            onDismissRequest = {
+                onDismissError()
+                showingDialog = false
+            },
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Collections") },
             text = {
@@ -142,11 +135,7 @@ fun CollectionPickerButton(
                                         role = Role.Checkbox,
                                         onValueChange = { checked ->
                                             haptics(KanjiHaptic.TICK)
-                                            scope.launch {
-                                                errorMessage = null
-                                                runCatching { onToggleCollection(choice.id, checked) }
-                                                    .onFailure { errorMessage = it.message ?: "Could not update collection." }
-                                            }
+                                            onToggleCollection(choice.id, checked)
                                         },
                                     )
                                     .padding(vertical = 4.dp),
@@ -171,7 +160,10 @@ fun CollectionPickerButton(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { showingDialog = false },
+                    onClick = {
+                        onDismissError()
+                        showingDialog = false
+                    },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Done") }
             },

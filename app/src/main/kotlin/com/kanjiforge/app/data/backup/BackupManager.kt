@@ -57,6 +57,9 @@ class BackupManager(
         val lastReviewedAt: Long,
         val firstReviewedAt: Long? = null,
         val lastRating: String,
+        val stability: Double? = null,
+        val difficulty: Double? = null,
+        val lapses: Int = 0,
     )
 
     @Serializable
@@ -108,6 +111,9 @@ class BackupManager(
                     lastReviewedAt = record.lastReviewedAt,
                     firstReviewedAt = record.firstReviewedAt,
                     lastRating = record.lastRating.name.lowercase(),
+                    stability = record.stability,
+                    difficulty = record.difficulty,
+                    lapses = record.lapses,
                 )
             },
             sessions = snapshot.sessions.map { session ->
@@ -194,6 +200,9 @@ class BackupManager(
             require(key == "$prefix:${item.id}" && item.id.isNotBlank()) { "A review key does not match its record." }
             require(item.intervalDays >= 0.0 && item.intervalDays.isFinite()) { "A review interval is invalid." }
             require(item.repetitions >= 0) { "A review count is invalid." }
+            require(item.lapses >= 0) { "A review lapse count is invalid." }
+            item.stability?.let { require(it > 0.0 && it.isFinite()) { "A review stability value is invalid." } }
+            item.difficulty?.let { require(it in 1.0..10.0 && it.isFinite()) { "A review difficulty value is invalid." } }
             reviews[key] = ReviewRecord(
                 type = type,
                 id = item.id,
@@ -203,6 +212,9 @@ class BackupManager(
                 lastReviewedAt = item.lastReviewedAt,
                 firstReviewedAt = item.firstReviewedAt ?: item.lastReviewedAt,
                 lastRating = enumValue(item.lastRating),
+                stability = item.stability,
+                difficulty = item.difficulty,
+                lapses = item.lapses,
             )
         }
 

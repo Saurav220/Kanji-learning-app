@@ -103,7 +103,15 @@ fun StudySessionScreen(
     onExit: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val exitAction = remember(viewModel, onExit) { { viewModel.finishAndExit(onExit) } }
+    val exitCompleted by viewModel.exitCompleted.collectAsStateWithLifecycle()
+    val exitAction = remember(viewModel) { { viewModel.requestExit() } }
+
+    LaunchedEffect(exitCompleted) {
+        if (exitCompleted) {
+            viewModel.onExitHandled()
+            onExit()
+        }
+    }
 
     BackHandler(onBack = exitAction)
     DisposableEffect(registerExitHandler, exitAction) {

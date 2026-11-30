@@ -292,10 +292,23 @@ class StudyRepository(
         lastReviewedAt = lastReviewedAt,
         firstReviewedAt = firstReviewedAt,
         lastRating = runCatching { Rating.valueOf(lastRating.uppercase()) }.getOrDefault(Rating.AGAIN),
+        stability = stability,
+        difficulty = difficulty,
+        lapses = lapses,
     )
 
     private fun ReviewRecord.toEntity() = ReviewEntity(
-        type.name.lowercase(), id, repetitions, intervalDays, dueAt, lastReviewedAt, firstReviewedAt, lastRating.name.lowercase(),
+        type = type.name.lowercase(),
+        itemId = id,
+        repetitions = repetitions,
+        intervalDays = intervalDays,
+        dueAt = dueAt,
+        lastReviewedAt = lastReviewedAt,
+        firstReviewedAt = firstReviewedAt,
+        lastRating = lastRating.name.lowercase(),
+        stability = stability,
+        difficulty = difficulty,
+        lapses = lapses,
     )
 
     private fun SessionEntity.toModel() = SessionRecord(
