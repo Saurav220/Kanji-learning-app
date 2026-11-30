@@ -59,11 +59,12 @@ import com.kanjiforge.app.ui.components.LocalSnackbarHostState
 import com.kanjiforge.app.ui.components.ScreenHeading
 import com.kanjiforge.app.ui.components.SectionLabel
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,37 +72,61 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
 
+data class SettingsUiState(
+    val preferences: StudyPreferences = StudyPreferences(),
+    val lastBackupResult: BackupResult? = null,
+    val pendingSnackbarResult: BackupResult? = null,
+)
+
 class SettingsViewModel(
     private val store: StudyStore,
     private val backup: BackupManager,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
-    val preferences: StateFlow<StudyPreferences> = store.preferences
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StudyPreferences())
+    private val lastBackupResult = MutableStateFlow<BackupResult?>(null)
+    private val pendingSnackbarResult = MutableStateFlow<BackupResult?>(null)
 
-    private val _backupResult = MutableStateFlow<BackupResult?>(null)
-    val backupResult: StateFlow<BackupResult?> = _backupResult.asStateFlow()
+    val uiState: StateFlow<SettingsUiState> = combine(
+        store.preferences,
+        lastBackupResult,
+        pendingSnackbarResult,
+    ) { preferences, lastResult, snackbarResult ->
+        SettingsUiState(
+            preferences = preferences,
+            lastBackupResult = lastResult,
+            pendingSnackbarResult = snackbarResult,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
     fun updatePreferences(transform: (StudyPreferences) -> StudyPreferences) {
         viewModelScope.launch { store.updatePreferences(transform) }
     }
 
+    fun onBackupSnackbarShown() {
+        pendingSnackbarResult.value = null
+    }
+
     fun exportBackup(openStream: () -> OutputStream?) {
         viewModelScope.launch {
-            _backupResult.value = withContext(Dispatchers.IO) {
+            val result = withContext(ioDispatcher) {
                 val stream = runCatching { openStream() }.getOrNull()
                     ?: return@withContext BackupResult(false, "Could not open the backup destination.")
                 backup.exportTo(stream)
             }
+            lastBackupResult.value = result
+            pendingSnackbarResult.value = result
         }
     }
 
     fun importBackup(openStream: () -> InputStream?) {
         viewModelScope.launch {
-            _backupResult.value = withContext(Dispatchers.IO) {
+            val result = withContext(ioDispatcher) {
                 val stream = runCatching { openStream() }.getOrNull()
                     ?: return@withContext BackupResult(false, "Could not read the backup file.")
                 backup.importFrom(stream)
             }
+            lastBackupResult.value = result
+            pendingSnackbarResult.value = result
         }
     }
 }
@@ -109,8 +134,9 @@ class SettingsViewModel(
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel) {
     val context = LocalContext.current
-    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-    val backupResult by viewModel.backupResult.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val preferences = uiState.preferences
+    val backupResult = uiState.lastBackupResult
     val haptics = rememberKanjiHaptics()
     val snackbarHostState = LocalSnackbarHostState.current
     var directionMenu by remember { mutableStateOf(false) }
@@ -120,9 +146,10 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
     )
 
-    LaunchedEffect(backupResult) {
-        val result = backupResult ?: return@LaunchedEffect
+    LaunchedEffect(uiState.pendingSnackbarResult) {
+        val result = uiState.pendingSnackbarResult ?: return@LaunchedEffect
         haptics(if (result.success) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
+        viewModel.onBackupSnackbarShown()
         snackbarHostState?.showSnackbar(result.message, duration = SnackbarDuration.Short)
     }
 
@@ -287,7 +314,7 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(top = 4.dp))
                 Text("Content sources", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Readable records come from the supplied Kanji Study 7.8.3 runtime snapshot. Encoded KLC and SRS fields and sparse Outlier binary payloads were not decoded. Stroke practice is a learner self-check; the local review schedule is a KanjiForge approximation. Japanese reading playback uses the device's system text-to-speech engine. No network, account, or automatic handwriting recognition is included.",
+                    "Readable records come from the supplied Kanji Study 7.8.3 runtime snapshot. Encoded KLC and SRS fields and sparse Outlier binary payloads were not decoded. Stroke practice is a learner self-check; spaced repetition uses the FSRS-5 memory model (90% target retention). Japanese reading playback uses the device's system text-to-speech engine. No network, account, or automatic handwriting recognition is included.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

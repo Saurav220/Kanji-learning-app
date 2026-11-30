@@ -52,13 +52,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlin.math.roundToInt
 
 class ProgressViewModel(studyCatalog: StudyCatalog) : ViewModel() {
-    val state: StateFlow<ProgressState> = studyCatalog.observeProgress()
-        .stateIn(viewModelScope, SharingStarted.Lazily, ProgressState.Loading)
+    val uiState: StateFlow<ProgressState> = studyCatalog.observeProgress()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProgressState.Loading)
 }
 
 @Composable
 fun ProgressScreen(viewModel: ProgressViewModel) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -133,7 +133,7 @@ fun ProgressScreen(viewModel: ProgressViewModel) {
                         )
                     }
                 } else {
-                    items(current.sessions, key = { it.id }) { item -> SessionRow(item) }
+                    items(current.sessions, key = { it.id }, contentType = { "session-row" }) { item -> SessionRow(item) }
                 }
             }
         }

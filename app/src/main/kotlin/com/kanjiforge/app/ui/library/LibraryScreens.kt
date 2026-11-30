@@ -72,13 +72,13 @@ import com.kanjiforge.app.ui.components.StrokePathCanvas
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.components.rememberStrokePlaybackController
 import com.kanjiforge.app.ui.search.PagedSearchController
+import com.kanjiforge.app.ui.search.PagedSearchState
 import com.kanjiforge.app.ui.search.SearchPhase
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -91,17 +91,20 @@ sealed interface StaticLibraryState<out T> {
     data class Error(val message: String) : StaticLibraryState<Nothing>
 }
 
+data class KanaLibraryUiState(
+    val query: String = "",
+    val scriptFilter: KanaScriptFilter = KanaScriptFilter.ALL,
+    val content: StaticLibraryState<KanaSummary> = StaticLibraryState.Loading,
+)
+
 class KanaLibraryViewModel(private val reference: ReferenceCatalog) : ViewModel() {
     private val allKana = MutableStateFlow<StaticLibraryState<KanaSummary>>(StaticLibraryState.Loading)
-    private val _query = MutableStateFlow("")
-    private val _scriptFilter = MutableStateFlow(KanaScriptFilter.ALL)
+    private val queryFlow = MutableStateFlow("")
+    private val scriptFilterFlow = MutableStateFlow(KanaScriptFilter.ALL)
 
-    val query: StateFlow<String> = _query.asStateFlow()
-    val scriptFilter: StateFlow<KanaScriptFilter> = _scriptFilter.asStateFlow()
-
-    val state: StateFlow<StaticLibraryState<KanaSummary>> =
-        combine(allKana, _query, _scriptFilter) { loaded, q, script ->
-            when (loaded) {
+    val uiState: StateFlow<KanaLibraryUiState> =
+        combine(allKana, queryFlow, scriptFilterFlow) { loaded, q, script ->
+            val content = when (loaded) {
                 StaticLibraryState.Loading -> StaticLibraryState.Loading
                 is StaticLibraryState.Error -> loaded
                 is StaticLibraryState.Ready -> {
@@ -121,18 +124,19 @@ class KanaLibraryViewModel(private val reference: ReferenceCatalog) : ViewModel(
                     StaticLibraryState.Ready(filtered)
                 }
             }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, StaticLibraryState.Loading)
+            KanaLibraryUiState(query = q, scriptFilter = script, content = content)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), KanaLibraryUiState())
 
     init {
         load()
     }
 
     fun onQueryChange(value: String) {
-        _query.value = value
+        queryFlow.value = value
     }
 
     fun selectScript(filter: KanaScriptFilter) {
-        _scriptFilter.value = filter
+        scriptFilterFlow.value = filter
     }
 
     fun retry() = load()
@@ -150,14 +154,18 @@ class KanaLibraryViewModel(private val reference: ReferenceCatalog) : ViewModel(
     }
 }
 
+data class RadicalsLibraryUiState(
+    val query: String = "",
+    val content: StaticLibraryState<RadicalSummary> = StaticLibraryState.Loading,
+)
+
 class RadicalsLibraryViewModel(private val reference: ReferenceCatalog) : ViewModel() {
     private val allRadicals = MutableStateFlow<StaticLibraryState<RadicalSummary>>(StaticLibraryState.Loading)
-    private val _query = MutableStateFlow("")
-    val query: StateFlow<String> = _query.asStateFlow()
+    private val queryFlow = MutableStateFlow("")
 
-    val state: StateFlow<StaticLibraryState<RadicalSummary>> =
-        combine(allRadicals, _query) { loaded, q ->
-            when (loaded) {
+    val uiState: StateFlow<RadicalsLibraryUiState> =
+        combine(allRadicals, queryFlow) { loaded, q ->
+            val content = when (loaded) {
                 StaticLibraryState.Loading -> StaticLibraryState.Loading
                 is StaticLibraryState.Error -> loaded
                 is StaticLibraryState.Ready -> {
@@ -170,14 +178,15 @@ class RadicalsLibraryViewModel(private val reference: ReferenceCatalog) : ViewMo
                     StaticLibraryState.Ready(filtered)
                 }
             }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, StaticLibraryState.Loading)
+            RadicalsLibraryUiState(query = q, content = content)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RadicalsLibraryUiState())
 
     init {
         load()
     }
 
     fun onQueryChange(value: String) {
-        _query.value = value
+        queryFlow.value = value
     }
 
     fun retry() = load()
@@ -195,6 +204,18 @@ class RadicalsLibraryViewModel(private val reference: ReferenceCatalog) : ViewMo
     }
 }
 
+data class OutlierLibraryUiState(
+    val showAncientForms: Boolean = false,
+    val articleState: PagedSearchState<Unit, OutlierSummary> = PagedSearchState(
+        query = "",
+        filter = Unit,
+        items = emptyList(),
+        phase = SearchPhase.Loading,
+    ),
+    val characterQuery: String = "",
+    val characterState: StaticLibraryState<OutlierCharacterSummary> = StaticLibraryState.Loading,
+)
+
 class OutlierLibraryViewModel(private val reference: ReferenceCatalog) : ViewModel() {
     private val articlePager = PagedSearchController<Unit, OutlierSummary>(
         initialFilter = Unit,
@@ -202,36 +223,47 @@ class OutlierLibraryViewModel(private val reference: ReferenceCatalog) : ViewMod
         scope = viewModelScope,
         fetchPage = { query, _, offset, limit -> reference.searchOutlier(query, offset, limit) },
     )
-    val articleState = articlePager.state
 
-    var showAncientForms by mutableStateOf(false)
-        private set
-
+    private val showAncientFormsFlow = MutableStateFlow(false)
     private val allCharacters = MutableStateFlow<StaticLibraryState<OutlierCharacterSummary>>(StaticLibraryState.Loading)
-    private val _characterQuery = MutableStateFlow("")
-    val characterQuery: StateFlow<String> = _characterQuery.asStateFlow()
+    private val characterQueryFlow = MutableStateFlow("")
 
-    val characterState: StateFlow<StaticLibraryState<OutlierCharacterSummary>> =
-        combine(allCharacters, _characterQuery) { loaded, q ->
-            when (loaded) {
+    val uiState: StateFlow<OutlierLibraryUiState> =
+        combine(
+            showAncientFormsFlow,
+            articlePager.state,
+            allCharacters,
+            characterQueryFlow,
+        ) { showAncientForms, articles, loadedCharacters, q ->
+            val filteredCharacters = when (loadedCharacters) {
                 StaticLibraryState.Loading -> StaticLibraryState.Loading
-                is StaticLibraryState.Error -> loaded
+                is StaticLibraryState.Error -> loadedCharacters
                 is StaticLibraryState.Ready -> {
                     val needle = q.trim()
-                    val filtered = if (needle.isEmpty()) loaded.items else loaded.items.filter {
+                    val filtered = if (needle.isEmpty()) loadedCharacters.items else loadedCharacters.items.filter {
                         it.name.contains(needle, ignoreCase = true)
                     }
                     StaticLibraryState.Ready(filtered)
                 }
             }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, StaticLibraryState.Loading)
+            OutlierLibraryUiState(
+                showAncientForms = showAncientForms,
+                articleState = articles,
+                characterQuery = q,
+                characterState = filteredCharacters,
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = OutlierLibraryUiState(articleState = articlePager.state.value),
+        )
 
     init {
         loadCharacters()
     }
 
     fun selectTab(ancientForms: Boolean) {
-        showAncientForms = ancientForms
+        showAncientFormsFlow.value = ancientForms
     }
 
     fun onArticleQueryChange(query: String) = articlePager.onQueryChange(query)
@@ -239,7 +271,7 @@ class OutlierLibraryViewModel(private val reference: ReferenceCatalog) : ViewMod
     fun retryArticles() = articlePager.retry()
 
     fun onCharacterQueryChange(query: String) {
-        _characterQuery.value = query
+        characterQueryFlow.value = query
     }
 
     fun retryCharacters() = loadCharacters()
@@ -260,9 +292,10 @@ class OutlierLibraryViewModel(private val reference: ReferenceCatalog) : ViewMod
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun KanaLibraryScreen(viewModel: KanaLibraryViewModel) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val query by viewModel.query.collectAsStateWithLifecycle()
-    val scriptFilter by viewModel.scriptFilter.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val state = uiState.content
+    val query = uiState.query
+    val scriptFilter = uiState.scriptFilter
     val haptics = rememberKanjiHaptics()
     val colors = KanjiForgeTheme.colors
     var selectedKana by remember { mutableStateOf<KanaSummary?>(null) }
@@ -349,7 +382,7 @@ fun KanaLibraryScreen(viewModel: KanaLibraryViewModel) {
                         EmptyMessage("No entries found", "Try another query or script filter.")
                     }
                 } else {
-                    gridItems(current.items, key = { "kana-${it.character}" }) { item ->
+                    gridItems(current.items, key = { "kana-${it.character}" }, contentType = { "kana-cell" }) { item ->
                         ForgeCard(
                             onClick = { selectedKana = item },
                             shape = RoundedCornerShape(14.dp),
@@ -471,8 +504,9 @@ fun KanaLibraryScreen(viewModel: KanaLibraryViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RadicalsLibraryScreen(viewModel: RadicalsLibraryViewModel) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val query by viewModel.query.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val state = uiState.content
+    val query = uiState.query
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
@@ -513,7 +547,7 @@ fun RadicalsLibraryScreen(viewModel: RadicalsLibraryViewModel) {
                 if (current.items.isEmpty()) {
                     item(key = "radicals-empty") { EmptyMessage("No radicals found", "Try another search term.") }
                 } else {
-                    items(current.items, key = { "radical-${it.code}" }) { item ->
+                    items(current.items, key = { "radical-${it.code}" }, contentType = { "radical-card" }) { item ->
                         ForgeCard {
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(14.dp),
@@ -544,10 +578,11 @@ fun RadicalsLibraryScreen(viewModel: RadicalsLibraryViewModel) {
 
 @Composable
 fun OutlierLibraryScreen(viewModel: OutlierLibraryViewModel) {
-    val articleState by viewModel.articleState.collectAsStateWithLifecycle()
-    val characterState by viewModel.characterState.collectAsStateWithLifecycle()
-    val characterQuery by viewModel.characterQuery.collectAsStateWithLifecycle()
-    val showCharacters = viewModel.showAncientForms
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val articleState = uiState.articleState
+    val characterState = uiState.characterState
+    val characterQuery = uiState.characterQuery
+    val showCharacters = uiState.showAncientForms
     val articleListState = rememberLazyListState()
     val characterListState = rememberLazyListState()
     val haptics = rememberKanjiHaptics()
@@ -618,7 +653,7 @@ fun OutlierLibraryScreen(viewModel: OutlierLibraryViewModel) {
             if (articleState.phase is SearchPhase.Empty) {
                 item(key = "outlier-article-empty") { EmptyMessage("No articles found", "Try another keyword.") }
             }
-            items(articleState.items, key = { "outlier-${it.id}" }) { item ->
+            items(articleState.items, key = { "outlier-${it.id}" }, contentType = { "outlier-article" }) { item ->
                 ForgeCard {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -703,7 +738,7 @@ fun OutlierLibraryScreen(viewModel: OutlierLibraryViewModel) {
                     if (current.items.isEmpty()) {
                         item(key = "outlier-char-empty") { EmptyMessage("No ancient forms found", "Try another keyword.") }
                     } else {
-                        items(current.items, key = { "outlier-char-${it.id}" }) { item ->
+                        items(current.items, key = { "outlier-char-${it.id}" }, contentType = { "outlier-character" }) { item ->
                             ForgeCard {
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(

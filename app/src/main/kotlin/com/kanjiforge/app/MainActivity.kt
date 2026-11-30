@@ -11,8 +11,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kanjiforge.app.domain.StudyPreferences
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kanjiforge.app.ui.navigation.AppViewModel
 import com.kanjiforge.app.ui.navigation.KanjiForgeApp
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 
@@ -24,13 +27,24 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         val container = (application as KanjiForgeApplication).container
+        val appViewModelFactory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                AppViewModel(container.catalogBootstrap, container.studyStore) as T
+        }
         setContent {
-            val preferences by container.studyStore.preferences.collectAsStateWithLifecycle(
-                initialValue = StudyPreferences(),
-            )
-            KanjiForgeTheme(amoledDark = preferences.amoledDark) {
+            val appViewModel: AppViewModel = viewModel(factory = appViewModelFactory)
+            val appUiState by appViewModel.uiState.collectAsStateWithLifecycle()
+            KanjiForgeTheme(amoledDark = appUiState.preferences.amoledDark) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    KanjiForgeApp(container)
+                    KanjiForgeApp(
+                        container = container,
+                        uiState = appUiState,
+                        onRetryBootstrap = appViewModel::retryBootstrap,
+                        onRequestQuizFocus = appViewModel::requestQuizFocus,
+                        onDismissQuizFocus = appViewModel::dismissQuizFocusPicker,
+                        onUpdateQuizPrompt = appViewModel::updateQuizPromptPreference,
+                    )
                 }
             }
         }

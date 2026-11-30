@@ -17,6 +17,9 @@ data class ReviewRecord(
     val lastReviewedAt: Long,
     val firstReviewedAt: Long,
     val lastRating: Rating,
+    val stability: Double? = null,
+    val difficulty: Double? = null,
+    val lapses: Int = 0,
 )
 
 data class FavoriteRecord(

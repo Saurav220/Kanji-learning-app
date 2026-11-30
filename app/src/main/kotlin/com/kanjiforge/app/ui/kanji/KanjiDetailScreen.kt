@@ -81,17 +81,30 @@ import com.kanjiforge.app.ui.components.StrokePathCanvas
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.components.rememberStrokePlaybackController
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class KanjiDetailUiState(
+    val content: KanjiDetailState = KanjiDetailState.Loading,
+    val collectionError: String? = null,
+)
 
 class KanjiDetailViewModel(
     val code: Int,
     private val studyCatalog: StudyCatalog,
 ) : ViewModel() {
-    val state: StateFlow<KanjiDetailState> = studyCatalog.observeKanjiDetail(code)
-        .stateIn(viewModelScope, SharingStarted.Lazily, KanjiDetailState.Loading)
+    private val collectionError = MutableStateFlow<String?>(null)
+
+    val uiState: StateFlow<KanjiDetailUiState> = combine(
+        studyCatalog.observeKanjiDetail(code),
+        collectionError,
+    ) { content, error ->
+        KanjiDetailUiState(content = content, collectionError = error)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), KanjiDetailUiState())
 
     fun toggleFavorite(character: String, save: Boolean) {
         viewModelScope.launch {
@@ -99,12 +112,30 @@ class KanjiDetailViewModel(
         }
     }
 
-    suspend fun setCollectionMembership(setId: String, character: String, member: Boolean) {
-        studyCatalog.setCollectionMembership(setId, ReviewType.KANJI, character, member)
+    fun setCollectionMembership(setId: String, character: String, member: Boolean) {
+        viewModelScope.launch {
+            collectionError.value = null
+            runCatching {
+                studyCatalog.setCollectionMembership(setId, ReviewType.KANJI, character, member)
+            }.onFailure {
+                collectionError.value = it.message ?: "Could not update collection."
+            }
+        }
     }
 
-    suspend fun createCollection(name: String, character: String) {
-        studyCatalog.createCollectionWithItem(name, ReviewType.KANJI, character)
+    fun createCollection(name: String, character: String) {
+        viewModelScope.launch {
+            collectionError.value = null
+            runCatching {
+                studyCatalog.createCollectionWithItem(name, ReviewType.KANJI, character)
+            }.onFailure {
+                collectionError.value = it.message ?: "Could not create the collection."
+            }
+        }
+    }
+
+    fun clearCollectionError() {
+        collectionError.value = null
     }
 }
 
@@ -114,10 +145,10 @@ fun KanjiDetailScreen(
     onStart: (SessionMode, Int) -> Unit,
     onWord: (Long) -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showSentenceReadings by remember { mutableStateOf(true) }
 
-    when (val current = state) {
+    when (val current = uiState.content) {
         KanjiDetailState.Loading -> {
             Box(Modifier.fillMaxSize().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
@@ -149,8 +180,23 @@ fun KanjiDetailScreen(
                             modifier = Modifier.weight(0.92f),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            HeroSpecimenCard(current = current, viewModel = viewModel)
-                            QuickStudyActions(current = current, viewModel = viewModel, onStart = onStart)
+                            HeroSpecimenCard(
+                                current = current,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                            )
+                            QuickStudyActions(
+                                code = viewModel.code,
+                                current = current,
+                                collectionError = uiState.collectionError,
+                                onStart = onStart,
+                                onToggleCollection = { setId, member ->
+                                    viewModel.setCollectionMembership(setId, current.detail.summary.character, member)
+                                },
+                                onCreateCollection = { name ->
+                                    viewModel.createCollection(name, current.detail.summary.character)
+                                },
+                                onDismissCollectionError = viewModel::clearCollectionError,
+                            )
                         }
                         Column(
                             modifier = Modifier.weight(1.08f),
@@ -175,8 +221,27 @@ fun KanjiDetailScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        item { HeroSpecimenCard(current = current, viewModel = viewModel) }
-                        item { QuickStudyActions(current = current, viewModel = viewModel, onStart = onStart) }
+                        item {
+                            HeroSpecimenCard(
+                                current = current,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                            )
+                        }
+                        item {
+                            QuickStudyActions(
+                                code = viewModel.code,
+                                current = current,
+                                collectionError = uiState.collectionError,
+                                onStart = onStart,
+                                onToggleCollection = { setId, member ->
+                                    viewModel.setCollectionMembership(setId, current.detail.summary.character, member)
+                                },
+                                onCreateCollection = { name ->
+                                    viewModel.createCollection(name, current.detail.summary.character)
+                                },
+                                onDismissCollectionError = viewModel::clearCollectionError,
+                            )
+                        }
                         item { StrokeOrderCard(code = viewModel.code, strokePaths = current.detail.strokePaths) }
                         item { GuidedStudyCard(current = current) }
                         if (current.detail.radicals.isNotEmpty() || current.detail.decomposition.isNotBlank()) {
@@ -205,7 +270,7 @@ fun KanjiDetailScreen(
 @Composable
 private fun HeroSpecimenCard(
     current: KanjiDetailState.Ready,
-    viewModel: KanjiDetailViewModel,
+    onToggleFavorite: (character: String, save: Boolean) -> Unit,
 ) {
     val entry = current.detail
     val character = entry.summary.character
@@ -255,7 +320,7 @@ private fun HeroSpecimenCard(
                             onClick = {
                                 val nextSaved = !current.isSaved
                                 haptics(if (nextSaved) KanjiHaptic.CONFIRM else KanjiHaptic.TAP)
-                                viewModel.toggleFavorite(character, nextSaved)
+                                onToggleFavorite(character, nextSaved)
                                 snackbarHostState?.let { host ->
                                     scope.launch {
                                         host.currentSnackbarData?.dismiss()
@@ -313,19 +378,22 @@ private fun HeroSpecimenCard(
 
 @Composable
 private fun QuickStudyActions(
+    code: Int,
     current: KanjiDetailState.Ready,
-    viewModel: KanjiDetailViewModel,
+    collectionError: String?,
     onStart: (SessionMode, Int) -> Unit,
+    onToggleCollection: (setId: String, member: Boolean) -> Unit,
+    onCreateCollection: (name: String) -> Unit,
+    onDismissCollectionError: () -> Unit,
 ) {
     val haptics = rememberKanjiHaptics()
-    val character = current.detail.summary.character
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = {
                     haptics(KanjiHaptic.TAP)
-                    onStart(SessionMode.CARDS, viewModel.code)
+                    onStart(SessionMode.CARDS, code)
                 },
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -337,7 +405,7 @@ private fun QuickStudyActions(
             OutlinedButton(
                 onClick = {
                     haptics(KanjiHaptic.TAP)
-                    onStart(SessionMode.WRITING, viewModel.code)
+                    onStart(SessionMode.WRITING, code)
                 },
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -349,12 +417,10 @@ private fun QuickStudyActions(
         }
         CollectionPickerButton(
             choices = current.collectionChoices,
-            onToggleCollection = { setId, member ->
-                viewModel.setCollectionMembership(setId, character, member)
-            },
-            onCreateCollection = { name ->
-                viewModel.createCollection(name, character)
-            },
+            errorMessage = collectionError,
+            onToggleCollection = onToggleCollection,
+            onCreateCollection = onCreateCollection,
+            onDismissError = onDismissCollectionError,
             modifier = Modifier.fillMaxWidth(),
         )
     }

@@ -640,11 +640,17 @@ class StudySessionViewModel(
 
     val state: StateFlow<StudySessionUiState> = controller.state
 
+    private val _exitCompleted = MutableStateFlow(false)
+    val exitCompleted: StateFlow<Boolean> = _exitCompleted.asStateFlow()
+
     fun reveal() = controller.reveal()
     fun rate(rating: Rating) = controller.rate(rating)
     fun selectQuizOption(option: String?) = controller.selectQuizOption(option)
     fun advanceAfterQuiz() = controller.advanceAfterQuiz()
-    fun finishAndExit(onDone: () -> Unit) = controller.finishAndExit(onDone)
+    fun requestExit() = controller.finishAndExit { _exitCompleted.value = true }
+    fun onExitHandled() {
+        _exitCompleted.value = false
+    }
     fun retry() = controller.retry()
 
     override fun onCleared() {

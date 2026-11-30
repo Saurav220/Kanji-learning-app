@@ -83,16 +83,16 @@ import kotlinx.coroutines.flow.stateIn
 import kotlin.math.roundToInt
 
 class StudySequencesViewModel(studyCatalog: StudyCatalog) : ViewModel() {
-    val dashboard: StateFlow<TodayDashboardState> = studyCatalog.observeTodayDashboard()
-        .stateIn(viewModelScope, SharingStarted.Lazily, TodayDashboardState.Loading)
+    val uiState: StateFlow<TodayDashboardState> = studyCatalog.observeTodayDashboard()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TodayDashboardState.Loading)
 }
 
 class StudyLevelsViewModel(
     val family: StudySequenceFamily,
     studyCatalog: StudyCatalog,
 ) : ViewModel() {
-    val state: StateFlow<SequenceLevelsState> = studyCatalog.observeSequenceLevels(family)
-        .stateIn(viewModelScope, SharingStarted.Lazily, SequenceLevelsState.Loading)
+    val uiState: StateFlow<SequenceLevelsState> = studyCatalog.observeSequenceLevels(family)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SequenceLevelsState.Loading)
 }
 
 class StudySetsViewModel(
@@ -100,8 +100,8 @@ class StudySetsViewModel(
     val level: Int,
     studyCatalog: StudyCatalog,
 ) : ViewModel() {
-    val state: StateFlow<SequenceSetsState> = studyCatalog.observeSequenceSets(family, level)
-        .stateIn(viewModelScope, SharingStarted.Lazily, SequenceSetsState.Loading)
+    val uiState: StateFlow<SequenceSetsState> = studyCatalog.observeSequenceSets(family, level)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SequenceSetsState.Loading)
 }
 
 @Composable
@@ -110,7 +110,7 @@ fun StudySequencesScreen(
     onSelectSequence: (StudySequenceFamily) -> Unit,
     onStartDaily: (SessionMode) -> Unit,
 ) {
-    val dashboardState by viewModel.dashboard.collectAsStateWithLifecycle()
+    val dashboardState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberKanjiHaptics()
     val colors = KanjiForgeTheme.colors
 
@@ -196,7 +196,7 @@ fun StudySequencesScreen(
                 }
             }
             item { SectionLabel("Curated sequences", modifier = Modifier.padding(top = 4.dp)) }
-            itemsIndexed(familyRows, key = { _, row -> "sequence-${row.first().name}" }) { _, row ->
+            itemsIndexed(familyRows, key = { _, row -> "sequence-${row.first().name}" }, contentType = { _, _ -> "sequence-row" }) { _, row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { family ->
                         StudySequenceChoice(family, Modifier.weight(1f)) { onSelectSequence(family) }
@@ -224,7 +224,7 @@ fun StudyLevelsScreen(
     viewModel: StudyLevelsViewModel,
     onSelectLevel: (Int) -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = if (maxWidth >= 700.dp) 2 else 1
@@ -266,7 +266,7 @@ fun StudyLevelsScreen(
                         }
                     } else {
                         val levelRows = current.levels.chunked(columns)
-                        itemsIndexed(levelRows, key = { _, row -> "${row.first().deck.family.name}-${row.first().deck.level}" }) { _, row ->
+                        itemsIndexed(levelRows, key = { _, row -> "${row.first().deck.family.name}-${row.first().deck.level}" }, contentType = { _, _ -> "level-row" }) { _, row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 row.forEach { summary ->
                                     StudyLevelRow(summary, Modifier.weight(1f)) { onSelectLevel(summary.deck.level) }
@@ -290,7 +290,7 @@ fun StudySetsScreen(
     defaultQuizFocus: QuizPrompt,
     onStartSet: (SessionMode, QuizPrompt?, offset: Int, batchSize: Int) -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showModePicker by remember { mutableStateOf(false) }
     var selectedMode by remember { mutableStateOf(SessionMode.CARDS) }
     var selectedQuizFocus by remember { mutableStateOf(defaultQuizFocus) }
@@ -337,7 +337,7 @@ fun StudySetsScreen(
                         }
                     } else {
                         val setRows = current.sets.chunked(columns)
-                        itemsIndexed(setRows, key = { _, row -> "${current.family.name}-${current.level}-set-${row.first().setNumber}" }) { _, row ->
+                        itemsIndexed(setRows, key = { _, row -> "${current.family.name}-${current.level}-set-${row.first().setNumber}" }, contentType = { _, _ -> "set-row" }) { _, row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 row.forEach { setSummary ->
                                     StudyDeckSetRow(setSummary, Modifier.weight(1f)) {
