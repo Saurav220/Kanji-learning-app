@@ -153,6 +153,42 @@ sealed interface WordDetailState {
     data class Error(val message: String) : WordDetailState
 }
 
+data class WordLevelSummary(
+    val level: Int,
+    val totalWords: Int,
+    val learned: Int,
+    val due: Int,
+)
+
+sealed interface WordDecksState {
+    data object Loading : WordDecksState
+    data class Ready(val levels: List<WordLevelSummary>) : WordDecksState
+    data class Error(val message: String) : WordDecksState
+}
+
+data class WordDeckSetSummary(
+    val setNumber: Int,
+    val offset: Int,
+    val batchSize: Int,
+    val totalInSet: Int,
+    val learned: Int,
+    val due: Int,
+    val actionLabel: String,
+    val leadWord: String = "",
+)
+
+sealed interface WordDeckSetsState {
+    data object Loading : WordDeckSetsState
+    data class Ready(
+        val level: Int,
+        val totalWords: Int,
+        val learnedTotal: Int,
+        val dueTotal: Int,
+        val sets: List<WordDeckSetSummary>,
+    ) : WordDeckSetsState
+    data class Error(val message: String) : WordDeckSetsState
+}
+
 class StudyCatalog(
     private val reference: ReferenceCatalog,
     private val store: StudyStore,
@@ -312,6 +348,68 @@ class StudyCatalog(
             ) as SequenceSetsState
         }.emitLoadingOnce(SequenceSetsState.Loading)
             .catch { emit(SequenceSetsState.Error(it.message ?: "Could not load study sets.")) }
+    }
+
+    fun observeWordDecks(): Flow<WordDecksState> {
+        val refsFlow = cachedOneShot { reference.listJlptWordRefs() }
+        return combine(refsFlow, store.reviews, clockTick) { refsByLevel, reviews, now ->
+            val wordReviews = reviews.filter { it.type == ReviewType.WORD }.associateBy { it.id }
+            val levels = (5 downTo 1).mapNotNull { level ->
+                val ids = refsByLevel[level].orEmpty()
+                if (ids.isEmpty()) return@mapNotNull null
+                val learned = ids.count { it.toString() in wordReviews }
+                val due = ids.count { wordReviews[it.toString()]?.dueAt?.let { dueAt -> dueAt <= now } == true }
+                WordLevelSummary(
+                    level = level,
+                    totalWords = ids.size,
+                    learned = learned,
+                    due = due,
+                )
+            }
+            WordDecksState.Ready(levels) as WordDecksState
+        }.emitLoadingOnce(WordDecksState.Loading)
+            .catch { emit(WordDecksState.Error(it.message ?: "Could not load JLPT word decks.")) }
+    }
+
+    fun observeWordDeckSets(level: Int): Flow<WordDeckSetsState> {
+        val wordsFlow = cachedOneShot { reference.listJlptWords(level, offset = 0, limit = 5000) }
+        return combine(wordsFlow, store.reviews, clockTick) { words, reviews, now ->
+            val wordReviews = reviews.filter { it.type == ReviewType.WORD }.associateBy { it.id }
+            var learnedTotal = 0
+            var dueTotal = 0
+            val sets = words.chunked(10).mapIndexed { index, batch ->
+                val learned = batch.count { it.id.toString() in wordReviews }
+                val due = batch.count { wordReviews[it.id.toString()]?.dueAt?.let { dueAt -> dueAt <= now } == true }
+                learnedTotal += learned
+                dueTotal += due
+                val actionLabel = when {
+                    due > 0 -> "Review"
+                    learned < batch.size -> "Study"
+                    else -> "Review set"
+                }
+                val leadWord = batch.firstOrNull()?.let {
+                    it.forms.firstOrNull()?.takeIf(String::isNotBlank) ?: it.readings.firstOrNull()
+                }.orEmpty()
+                WordDeckSetSummary(
+                    setNumber = index + 1,
+                    offset = index * 10,
+                    batchSize = batch.size,
+                    totalInSet = batch.size,
+                    learned = learned,
+                    due = due,
+                    actionLabel = actionLabel,
+                    leadWord = leadWord,
+                )
+            }
+            WordDeckSetsState.Ready(
+                level = level,
+                totalWords = words.size,
+                learnedTotal = learnedTotal,
+                dueTotal = dueTotal,
+                sets = sets,
+            ) as WordDeckSetsState
+        }.emitLoadingOnce(WordDeckSetsState.Loading)
+            .catch { emit(WordDeckSetsState.Error(it.message ?: "Could not load word sets.")) }
     }
 
     fun observeCollections(): Flow<CollectionsState> = combine(store.sets, store.favorites) { sets, favorites ->

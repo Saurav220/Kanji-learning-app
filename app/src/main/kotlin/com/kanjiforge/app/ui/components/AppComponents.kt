@@ -37,11 +37,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -331,53 +336,105 @@ fun ReadingChipRow(
     nanori: List<String> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
+    if (on.isEmpty() && kun.isEmpty() && nanori.isEmpty()) return
     val colors = KanjiForgeTheme.colors
-    FlowRow(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        on.forEach { reading ->
-            ReadingPill(tag = "ON", reading = reading, container = colors.readingOnContainer, content = colors.onReadingOn)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (on.isNotEmpty()) {
+                ReadingLegendItem(label = "On", dotColor = colors.onReadingOn)
+            }
+            if (kun.isNotEmpty()) {
+                ReadingLegendItem(label = "Kun", dotColor = colors.onReadingKun)
+            }
+            if (nanori.isNotEmpty()) {
+                ReadingLegendItem(label = "Name", dotColor = colors.onReadingName)
+            }
         }
-        kun.forEach { reading ->
-            ReadingPill(tag = "KUN", reading = reading, container = colors.readingKunContainer, content = colors.onReadingKun)
-        }
-        nanori.forEach { reading ->
-            ReadingPill(tag = "NAME", reading = reading, container = colors.readingNameContainer, content = colors.onReadingName)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            on.forEach { reading ->
+                ReadingPill(
+                    reading = reading,
+                    categoryLabel = "On reading",
+                    container = colors.readingOnContainer,
+                    content = colors.onReadingOn,
+                )
+            }
+            kun.forEach { reading ->
+                ReadingPill(
+                    reading = reading,
+                    categoryLabel = "Kun reading",
+                    container = colors.readingKunContainer,
+                    content = colors.onReadingKun,
+                )
+            }
+            nanori.forEach { reading ->
+                ReadingPill(
+                    reading = reading,
+                    categoryLabel = "Name reading",
+                    container = colors.readingNameContainer,
+                    content = colors.onReadingName,
+                )
+            }
         }
     }
 }
 
 @Composable
+private fun ReadingLegendItem(
+    label: String,
+    dotColor: Color,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
 private fun ReadingPill(
-    tag: String,
     reading: String,
+    categoryLabel: String,
     container: Color,
     content: Color,
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = CircleShape,
         color = container,
+        border = BorderStroke(0.75.dp, content.copy(alpha = 0.25f)),
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "$categoryLabel: $reading"
+        },
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Text(
-                text = tag,
-                style = MaterialTheme.typography.labelSmall,
-                color = content,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = reading,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+        Text(
+            text = reading,
+            style = MaterialTheme.typography.bodyMedium,
+            color = content,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
     }
 }
 
@@ -388,12 +445,13 @@ fun ForgeProgressBar(
     height: Dp = 4.dp,
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = KanjiForgeTheme.colors.progressTrack,
+    animate: Boolean = true,
 ) {
     val reduceMotion = rememberReduceMotion()
     val clamped = progress.coerceIn(0f, 1f)
-    val animated by animateFloatAsState(
+    val animatedState = animateFloatAsState(
         targetValue = clamped,
-        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 320),
+        animationSpec = tween(durationMillis = if (!animate || reduceMotion) 0 else 220),
         label = "forge-progress",
     )
     Box(
@@ -401,18 +459,20 @@ fun ForgeProgressBar(
             .fillMaxWidth()
             .height(height)
             .clip(CircleShape)
-            .background(trackColor),
-    ) {
-        if (animated > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(animated)
-                    .height(height)
-                    .clip(CircleShape)
-                    .background(color),
-            )
-        }
-    }
+            .drawBehind {
+                drawRect(color = trackColor)
+                val fraction = if (animate) animatedState.value else clamped
+                if (fraction > 0f) {
+                    val fillWidth = (size.width * fraction).coerceIn(0f, size.width)
+                    val radius = size.height / 2f
+                    drawRoundRect(
+                        color = color,
+                        size = Size(fillWidth, size.height),
+                        cornerRadius = CornerRadius(radius, radius),
+                    )
+                }
+            },
+    )
 }
 
 @Composable

@@ -59,6 +59,7 @@ fun CatalogSetupScreen(state: CatalogBootstrapState, onRetry: () -> Unit) {
                     ForgeProgressBar(
                         progress = progress,
                         height = 8.dp,
+                        animate = false,
                         modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth(),
                     )
                 } else {

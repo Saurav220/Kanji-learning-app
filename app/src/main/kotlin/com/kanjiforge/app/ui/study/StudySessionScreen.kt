@@ -289,8 +289,10 @@ private fun ActiveSessionContent(
         SessionMode.WRITING -> "Writing practice"
     }
 
-    LaunchedEffect(state.index, card.summary.code, card.revealed, state.autoPlayAudio, speechReady) {
-        if (state.mode == SessionMode.CARDS && card.revealed && state.autoPlayAudio && speechReady) {
+    val quizAnswered = state.mode == SessionMode.QUIZ && card.quiz?.selectedAnswer != null
+    val shouldSpeakOnReveal = (state.mode == SessionMode.CARDS && card.revealed) || quizAnswered
+    LaunchedEffect(state.index, card.summary.code, shouldSpeakOnReveal, state.autoPlayAudio, speechReady) {
+        if (shouldSpeakOnReveal && state.autoPlayAudio && speechReady && card.spokenReading.isNotBlank()) {
             speech.speak(card.spokenReading)
         }
     }
@@ -364,6 +366,7 @@ private fun ActiveSessionContent(
                         QuizBody(
                             card = shownCard,
                             quiz = quiz,
+                            reduceMotion = reduceMotion,
                             isSubmitting = shown.isSubmitting,
                             onSelectOption = { option ->
                                 haptics(if (option == quiz.correctAnswer) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
@@ -682,12 +685,15 @@ private fun FlashcardBody(
 private fun QuizBody(
     card: StudyCardState,
     quiz: QuizQuestionState,
+    reduceMotion: Boolean,
     isSubmitting: Boolean,
     onSelectOption: (String) -> Unit,
 ) {
     val themeColors = KanjiForgeTheme.colors
     val scrollState = rememberScrollState()
     val optionLabels = listOf("A", "B", "C", "D", "E", "F")
+    val answered = quiz.selectedAnswer != null
+    val hasReadings = card.detail.on.isNotEmpty() || card.detail.kun.isNotEmpty()
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 20.dp, vertical = 12.dp),
@@ -718,6 +724,40 @@ private fun QuizBody(
                     lineHeight = 90.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                AnimatedVisibility(
+                    visible = answered && hasReadings,
+                    enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(200)),
+                    exit = ExitTransition.None,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            ReadingChipRow(
+                                on = card.detail.on,
+                                kun = card.detail.kun,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (card.spokenReading.isNotBlank()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    JapaneseSpeechButton(
+                                        text = card.spokenReading,
+                                        contentDescription = "Play character reading",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -802,7 +842,7 @@ private fun WritingBody(
         initialShowGuide = true,
     )
     val playback = playbackController.state
-    val readingsText = "${card.summary.meaning}  ·  ${(card.detail.on + card.detail.kun).take(2).joinToString(" / ")}"
+    val hasReadings = card.detail.on.isNotEmpty() || card.detail.kun.isNotEmpty()
 
     @Composable
     fun WritingPadSurface(modifier: Modifier) {
@@ -851,26 +891,38 @@ private fun WritingBody(
     @Composable
     fun WritingPromptCard() {
         ForgeCard {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(readingsText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                    if (strokes.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "${drawnPaths.size} / ${strokes.size} strokes",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            card.summary.meaning.ifBlank { "Meaning unavailable" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
                         )
+                        if (strokes.isNotEmpty()) {
+                            Text(
+                                "${drawnPaths.size} / ${strokes.size} strokes",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        JapaneseSpeechButton(card.spokenReading, contentDescription = "Play character reading")
                     }
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    JapaneseSpeechButton(card.spokenReading, contentDescription = "Play character reading")
+                if (hasReadings) {
+                    ReadingChipRow(on = card.detail.on, kun = card.detail.kun)
                 }
             }
         }

@@ -53,6 +53,9 @@ interface ReferenceCatalog : AutoCloseable {
         limit: Int = 50,
     ): PagedResult<WordSummary>
 
+    suspend fun listJlptWordRefs(): Map<Int, List<Long>>
+    suspend fun listJlptWords(level: Int, offset: Int = 0, limit: Int = 5000): List<WordSummary>
+
     suspend fun getWord(id: Long): WordSummary?
     suspend fun getWords(ids: Collection<Long>): Map<Long, WordSummary>
 

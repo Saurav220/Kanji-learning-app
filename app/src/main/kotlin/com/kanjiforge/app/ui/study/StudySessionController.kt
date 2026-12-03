@@ -474,8 +474,12 @@ class StudySessionController(
         val unseen = deck.filter { it.character !in reviewed }.take(remainingNew.coerceAtLeast(0))
         val practiced = deck.mapNotNull { item -> reviewed[item.character]?.let { it to item } }
         val due = practiced.filter { it.first.dueAt <= now }.sortedBy { it.first.dueAt }.map { it.second }
+        val actionable = (unseen + due).distinctBy { it.character }
+        if (actionable.isNotEmpty()) {
+            return actionable.take(batchSize)
+        }
         val older = practiced.sortedBy { it.first.lastReviewedAt }.map { it.second }
-        return (unseen + due + older).distinctBy { it.character }.take(batchSize)
+        return older.distinctBy { it.character }.take(batchSize)
     }
 
     private fun makeQuizOptions(

@@ -27,6 +27,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class KanjiDetailRoute(val code: Int)
 @Serializable data object WordListRoute
 @Serializable data class WordDetailRoute(val id: Long)
+@Serializable data class WordSetsRoute(val level: Int)
+@Serializable data class WordQuizRoute(val level: Int, val offset: Int? = null, val batchSize: Int = 10)
 @Serializable data object StudySequencesRoute
 @Serializable data class StudyLevelsRoute(val familyName: String) {
     val family: StudySequenceFamily
@@ -134,6 +136,8 @@ enum class AppRouteKey {
     KANJI_DETAIL,
     WORD_LIST,
     WORD_DETAIL,
+    WORD_SETS,
+    WORD_QUIZ,
     STUDY_SEQUENCES,
     STUDY_LEVELS,
     STUDY_SETS,
@@ -203,6 +207,8 @@ fun resolveChrome(routeKey: AppRouteKey): TopBarConfig = when (routeKey) {
     AppRouteKey.KANJI_DETAIL -> TopBarConfig("Character", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
     AppRouteKey.WORD_LIST -> TopBarConfig("Words", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
     AppRouteKey.WORD_DETAIL -> TopBarConfig("Dictionary entry", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
+    AppRouteKey.WORD_SETS -> TopBarConfig("Word sets", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
+    AppRouteKey.WORD_QUIZ -> TopBarConfig("Word quiz", isTopLevel = false, showSettings = false, showSearchFab = false, showBottomNav = false)
     AppRouteKey.STUDY_SEQUENCES -> TopBarConfig("Study", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
     AppRouteKey.STUDY_LEVELS -> TopBarConfig("Choose level", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
     AppRouteKey.STUDY_SETS -> TopBarConfig("Study sets", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
@@ -224,14 +230,14 @@ fun primaryTabSelectionFor(routeKey: AppRouteKey): AppRouteKey? = when (routeKey
     AppRouteKey.STUDY_SESSION,
     -> AppRouteKey.STUDY_SEQUENCES
     AppRouteKey.KANJI_LIST, AppRouteKey.KANJI_DETAIL -> AppRouteKey.KANJI_LIST
-    AppRouteKey.WORD_LIST, AppRouteKey.WORD_DETAIL -> AppRouteKey.WORD_LIST
+    AppRouteKey.WORD_LIST, AppRouteKey.WORD_DETAIL, AppRouteKey.WORD_SETS, AppRouteKey.WORD_QUIZ -> AppRouteKey.WORD_LIST
     else -> null
 }
 
 fun drawerSelectionFor(routeKey: AppRouteKey): AppRouteKey = when (routeKey) {
     AppRouteKey.TODAY -> AppRouteKey.TODAY
     AppRouteKey.KANJI_LIST, AppRouteKey.KANJI_DETAIL -> AppRouteKey.KANJI_LIST
-    AppRouteKey.WORD_LIST, AppRouteKey.WORD_DETAIL -> AppRouteKey.WORD_LIST
+    AppRouteKey.WORD_LIST, AppRouteKey.WORD_DETAIL, AppRouteKey.WORD_SETS, AppRouteKey.WORD_QUIZ -> AppRouteKey.WORD_LIST
     AppRouteKey.STUDY_SEQUENCES, AppRouteKey.STUDY_LEVELS, AppRouteKey.STUDY_SETS, AppRouteKey.STUDY_SESSION -> AppRouteKey.STUDY_SEQUENCES
     AppRouteKey.PROGRESS -> AppRouteKey.PROGRESS
     AppRouteKey.COLLECTIONS, AppRouteKey.COLLECTION_DETAIL -> AppRouteKey.COLLECTIONS

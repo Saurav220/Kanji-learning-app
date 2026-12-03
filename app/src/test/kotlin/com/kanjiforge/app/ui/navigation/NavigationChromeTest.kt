@@ -76,6 +76,8 @@ class NavigationChromeTest {
         val childRoutes = listOf(
             AppRouteKey.KANJI_DETAIL,
             AppRouteKey.WORD_DETAIL,
+            AppRouteKey.WORD_SETS,
+            AppRouteKey.WORD_QUIZ,
             AppRouteKey.STUDY_LEVELS,
             AppRouteKey.STUDY_SETS,
             AppRouteKey.STUDY_SESSION,
@@ -95,6 +97,8 @@ class NavigationChromeTest {
         assertEquals(AppRouteKey.KANJI_LIST, primaryTabSelectionFor(AppRouteKey.KANJI_DETAIL))
         assertEquals(AppRouteKey.WORD_LIST, primaryTabSelectionFor(AppRouteKey.WORD_LIST))
         assertEquals(AppRouteKey.WORD_LIST, primaryTabSelectionFor(AppRouteKey.WORD_DETAIL))
+        assertEquals(AppRouteKey.WORD_LIST, primaryTabSelectionFor(AppRouteKey.WORD_SETS))
+        assertEquals(AppRouteKey.WORD_LIST, primaryTabSelectionFor(AppRouteKey.WORD_QUIZ))
 
         assertNull(primaryTabSelectionFor(AppRouteKey.KANA_LIBRARY))
         assertNull(primaryTabSelectionFor(AppRouteKey.RADICALS_LIBRARY))

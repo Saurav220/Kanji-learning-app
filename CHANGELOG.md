@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **JLPT N5–N1 Word Decks, Word Sets & Word Quiz**: Added N5–N1 Word Deck cards to the Words tab (`WordListScreen`), a dedicated `WordSetsScreen` with a 1-tap *"Quiz next 10 words"* CTA and ordered 10-word sets, and a meaning-based `WordQuizScreen` / `WordQuizController` with post-answer kana reading pills, romaji, and Japanese audio reveal backed by FSRS-5 (`ReviewType.WORD`).
+- **Readings on answer across all study modes**: Added an animated post-answer reading panel (color-coded `ReadingChipRow` + `JapaneseSpeechButton` + *"Autoplay Japanese readings"* support) inside Multiple-Choice Quiz (`QuizBody`) and replaced truncated plain-text readings in Writing practice (`WritingPromptCard`) with the full color-coded `ReadingChipRow`.
+- **Domain glossary & unit tests**: Added *On reading*, *Kun reading*, *Name reading*, *Study Session*, *Word Deck*, and *Word Quiz* to [GLOSSARY.md](./GLOSSARY.md), added `WordQuizControllerTest`, and expanded `StudySessionControllerTest` and `NavigationChromeTest`.
 - **App-level MVVM state holder**: Added `AppViewModel` and `AppUiState` to manage catalog bootstrap state, theme/study preferences, and Quiz Focus picker state outside composables.
 - **FSRS-5 Spaced Repetition Scheduler**: Replaced the fixed-multiplier heuristic in `ReviewScheduler` with the official 19-parameter FSRS-5 DSR (Difficulty, Stability, Retrievability) model featuring a power-law forgetting curve (90% target retention), elapsed-time overdue recall bonuses, partial post-lapse stability retention, same-day short-term stability updates, and linear-damped difficulty with mean reversion.
 - **Room database migration (`1 -> 2`) & backup support**: Added `stability`, `difficulty`, and `lapses` fields to `ReviewRecord`, `ReviewEntity`, `AppDatabase.MIGRATION_1_2`, and v2 JSON backups (with full backward compatibility for legacy records and backups).
@@ -20,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Unit tests**: Added coverage for explicit `quizPrompt` route round-trips, session `quizFocus` preference overrides, and missing-data fallback prompt resolution.
 
 ### Changed
+- **Tagless color-coded reading pills**: Removed `ON` / `KUN` / `NAME` text prefixes from `ReadingChipRow` / `ReadingPill` in favor of capsule pills (`CircleShape`) with tinted text, a compact inline dot legend (`On`, `Kun`, `Name`), and TalkBack semantics across Study cards and Kanji Detail.
+- **Study screen ordering**: Moved **Daily review** and **Daily practice modes** above **Choose a kanji sequence** and **Curated sequences** in `StudySequencesScreen`, and updated footer copy to reflect FSRS-5 scheduling.
 - **Layered MVVM & Unidirectional Data Flow (UDF)**: Unified screen ViewModels (`TodayViewModel`, `ProgressViewModel`, `StudySequencesViewModel`, `StudyLevelsViewModel`, `StudySetsViewModel`, `SettingsViewModel`, `KanjiListViewModel`, `KanjiDetailViewModel`, `WordDetailViewModel`, `CollectionsViewModel`, `CollectionDetailViewModel`, `KanaLibraryViewModel`, `RadicalsLibraryViewModel`, `OutlierLibraryViewModel`, `StudySessionViewModel`) around `StateFlow` `uiState` with `SharingStarted.WhileSubscribed(5_000)`. Removed `suspend` ViewModel calls and UI callbacks from `CollectionPickerButton`, detail/collection screens, and `StudySessionScreen`, replaced `LifecycleEventObserver` with `LifecycleResumeEffect`, injected `ioDispatcher` into `SettingsViewModel`, and added one-shot snackbar consumption.
 - **Jetpack Compose performance**: Migrated `KanjiDrawingPad` to `Modifier.drawWithCache` + `Path.rewind()` + snapshotted point reads; eliminated per-scroll `Pair` allocations in `AutoLoadMoreEffect` via `packInts` and guarded inactive effects; replaced non-suspending `LaunchedEffect` in `StrokeOrderPlayer` with `SideEffect`; added explicit `contentType` alongside stable `key`s across all `LazyColumn` and `LazyVerticalGrid` lists.
 - **Default Quiz Focus**: Changed the fresh-install and backup-import fallback default from `MIXED` to `MEANING`.
@@ -27,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Consistent terminology**: Renamed *Quick quiz* to *Multiple choice* on the Today and Progress screens.
 
 ### Fixed
+- **First-launch extraction progress bar**: Refactored `ForgeProgressBar` to draw track and fill in a single `drawBehind` pass and disabled easing restarts on `CatalogSetupScreen` so the 0%→100% extraction bar advances smoothly without stalling or clipping.
+- **Sequence-set card batching**: Updated `StudySessionController.buildStudyDeckBatch` to serve only actionable (`unseen + due`) cards when any remain, falling back to already-learned non-due cards only when the set is caught up (e.g., manual *"Review set"*).
 - **Missing-reading prompt mismatch**: Updated `StudySessionController.resolveQuizPrompt` so kanji without *on* or *kun* readings fall back cleanly to `MEANING` instead of showing *"Which reading is correct?"* with a meaning answer.
 
 ## [1.0.0]

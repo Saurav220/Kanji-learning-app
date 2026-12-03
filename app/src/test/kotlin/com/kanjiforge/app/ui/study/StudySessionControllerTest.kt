@@ -95,8 +95,8 @@ class StudySessionControllerTest {
         advanceUntilIdle()
 
         val first = controller.state.value as StudySessionUiState.Active
-        // Unseen 7, 8 (2 allowed) -> due 1..3 -> older 4..6 = 8 cards
-        assertEquals(8, first.total)
+        // Unseen 7, 8 (2 allowed) + due 1..3 = 5 actionable cards (non-due cards 4..6 are excluded)
+        assertEquals(5, first.total)
         assertEquals(Char(0x4E00 + 7).toString(), first.card.summary.character)
         assertTrue(first.card.isNewCard)
         assertFalse(first.card.revealed)
@@ -113,6 +113,47 @@ class StudySessionControllerTest {
         assertEquals(1, second.index)
         assertEquals(Char(0x4E00 + 8).toString(), second.card.summary.character)
         assertFalse("Advancing must reset revealed before emitting card", second.card.revealed)
+    }
+
+    @Test
+    fun sequenceSetFallsBackToOlderCardsOnlyWhenNoUnseenOrDueRemain() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+
+        val deck = (1..4).map { i ->
+            val ch = Char(0x4E00 + i).toString()
+            makeDetail(0x4E00 + i, ch, "meaning-$i").also { catalog.addKanji(it) }.summary
+        }
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 5] = deck
+
+        store._reviews.value = (1..4).map { i ->
+            val ch = Char(0x4E00 + i).toString()
+            ReviewRecord(
+                type = ReviewType.KANJI,
+                id = ch,
+                repetitions = 2,
+                intervalDays = 5.0,
+                dueAt = clock.millis() + 5 * 86_400_000L,
+                lastReviewedAt = clock.millis() - (5 - i) * 60_000L,
+                firstReviewedAt = clock.millis() - 10 * 86_400_000L,
+                lastRating = Rating.GOOD,
+            )
+        }
+
+        val controller = StudySessionController(
+            mode = SessionMode.CARDS,
+            spec = SessionSpec.SequenceSet(StudySequenceFamily.JLPT, 5, offset = 0, batchSize = 10),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            scope = this,
+        )
+        advanceUntilIdle()
+
+        val active = controller.state.value as StudySessionUiState.Active
+        assertEquals(4, active.total)
+        assertEquals(Char(0x4E00 + 1).toString(), active.card.summary.character)
     }
 
     @Test
