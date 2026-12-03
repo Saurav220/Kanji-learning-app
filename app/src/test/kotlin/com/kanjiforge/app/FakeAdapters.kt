@@ -180,6 +180,26 @@ class FakeReferenceCatalog : ReferenceCatalog {
         return PagedResult(slice.take(limit), slice.size > limit)
     }
 
+    override suspend fun listJlptWordRefs(): Map<Int, List<Long>> {
+        val comparator = compareByDescending<WordSummary> { it.common }.thenBy { it.id }
+        val grouped = linkedMapOf<Int, List<Long>>()
+        for (level in 5 downTo 1) {
+            val ids = wordsById.values
+                .filter { it.jlpt == level }
+                .sortedWith(comparator)
+                .map { it.id }
+            if (ids.isNotEmpty()) grouped[level] = ids
+        }
+        return grouped
+    }
+
+    override suspend fun listJlptWords(level: Int, offset: Int, limit: Int): List<WordSummary> =
+        wordsById.values
+            .filter { it.jlpt == level }
+            .sortedWith(compareByDescending<WordSummary> { it.common }.thenBy { it.id })
+            .drop(offset.coerceAtLeast(0))
+            .take(limit.coerceIn(1, 5000))
+
     override suspend fun getWord(id: Long): WordSummary? = wordsById[id]
 
     override suspend fun getWords(ids: Collection<Long>): Map<Long, WordSummary> {

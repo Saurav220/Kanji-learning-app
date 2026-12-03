@@ -41,39 +41,71 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.data.reference.ReferenceCatalog
 import com.kanjiforge.app.data.reference.model.PartOfSpeech
 import com.kanjiforge.app.data.reference.model.WordFilter
 import com.kanjiforge.app.data.reference.model.WordSummary
+import com.kanjiforge.app.domain.StudyCatalog
+import com.kanjiforge.app.domain.WordDecksState
+import com.kanjiforge.app.domain.WordLevelSummary
 import com.kanjiforge.app.ui.components.AutoLoadMoreEffect
 import com.kanjiforge.app.ui.components.EmptyMessage
 import com.kanjiforge.app.ui.components.ForgeCard
+import com.kanjiforge.app.ui.components.ForgeProgressBar
 import com.kanjiforge.app.ui.components.KanjiHaptic
+import com.kanjiforge.app.ui.components.LevelCircleBadge
 import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.ScreenHeading
 import com.kanjiforge.app.ui.components.SearchBarField
+import com.kanjiforge.app.ui.components.SectionLabel
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
+import com.kanjiforge.app.ui.search.PagedSearchState
 import com.kanjiforge.app.ui.search.PagedSearchViewModel
 import com.kanjiforge.app.ui.search.SearchPhase
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+
+data class WordListUiState(
+    val search: PagedSearchState<WordFilter, WordSummary>,
+    val decks: WordDecksState = WordDecksState.Loading,
+)
 
 class WordListViewModel(
     reference: ReferenceCatalog,
+    studyCatalog: StudyCatalog,
 ) : PagedSearchViewModel<WordFilter, WordSummary>(
     initialFilter = WordFilter(),
     pageSize = 50,
     fetchPage = { query, filter, offset, limit ->
         reference.searchWords(query, filter, offset, limit)
     },
-)
+) {
+    val uiState: StateFlow<WordListUiState> = combine(
+        state,
+        studyCatalog.observeWordDecks(),
+    ) { searchState, decksState ->
+        WordListUiState(search = searchState, decks = decksState)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = WordListUiState(search = state.value),
+    )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WordListScreen(
     viewModel: WordListViewModel,
+    onOpenWordDeck: (Int) -> Unit,
     onOpen: (Long) -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val state = uiState.search
+    val decksState = uiState.decks
     val listState = rememberLazyListState()
     val haptics = rememberKanjiHaptics()
     val colors = KanjiForgeTheme.colors
@@ -104,8 +136,54 @@ fun WordListScreen(
             item(key = "word-heading") {
                 ScreenHeading(
                     eyebrow = "WORD LIBRARY",
-                    title = "Word dictionary",
+                    title = "Words",
+                    description = "Quiz yourself by JLPT level or search the offline dictionary.",
                 )
+            }
+            item(key = "word-decks-label") {
+                SectionLabel("Quiz by JLPT level")
+            }
+            when (val decks = decksState) {
+                WordDecksState.Loading -> {
+                    item(key = "word-decks-loading") {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+                is WordDecksState.Error -> {
+                    item(key = "word-decks-error") {
+                        Text(decks.message, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                is WordDecksState.Ready -> {
+                    val deckRows = decks.levels.chunked(columns)
+                    itemsIndexed(
+                        deckRows,
+                        key = { _, row -> "word-deck-row-${row.first().level}" },
+                        contentType = { _, _ -> "word-deck-row" },
+                    ) { _, row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            row.forEach { summary ->
+                                WordLevelDeckCard(
+                                    summary = summary,
+                                    accent = colors.jlptColor(summary.level),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onOpenWordDeck(summary.level) },
+                                )
+                            }
+                            if (row.size < columns) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "word-dictionary-label") {
+                SectionLabel("Word dictionary", modifier = Modifier.padding(top = 6.dp))
             }
             item(key = "word-search-field") {
                 SearchBarField(
@@ -295,6 +373,60 @@ fun WordListScreen(
                 SearchPhase.Loading, SearchPhase.Empty -> Unit
             }
             item(key = "word-bottom-spacer") { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun WordLevelDeckCard(
+    summary: WordLevelSummary,
+    accent: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val progress = if (summary.totalWords > 0) {
+        (summary.learned.toFloat() / summary.totalWords).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    ForgeCard(onClick = onClick, modifier = modifier) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LevelCircleBadge(label = "N${summary.level}", accent = accent)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "JLPT N${summary.level}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "${summary.totalWords} words · ${summary.learned} studied",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (summary.due > 0) {
+                    MetaPill(
+                        text = "${summary.due} due",
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                }
+                Icon(
+                    Icons.Outlined.ChevronRight,
+                    contentDescription = "Open JLPT N${summary.level} word sets",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            ForgeProgressBar(progress = progress, color = accent, height = 4.dp)
         }
     }
 }

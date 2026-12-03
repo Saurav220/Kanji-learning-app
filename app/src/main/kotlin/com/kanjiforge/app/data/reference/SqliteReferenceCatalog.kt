@@ -338,6 +338,33 @@ class SqliteReferenceCatalog private constructor(
         PagedResult(rows.take(safeLimit), rows.size > safeLimit)
     }
 
+    override suspend fun listJlptWordRefs(): Map<Int, List<Long>> = withContext(ioDispatcher) {
+        val grouped = linkedMapOf<Int, MutableList<Long>>()
+        handle.rawQuery(
+            "SELECT jlpt,id FROM words WHERE jlpt BETWEEN 1 AND 5 ORDER BY jlpt DESC,common DESC,id",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val level = cursor.getInt(0)
+                val id = cursor.getLong(1)
+                grouped.getOrPut(level) { mutableListOf() }.add(id)
+            }
+        }
+        grouped
+    }
+
+    override suspend fun listJlptWords(level: Int, offset: Int, limit: Int): List<WordSummary> = withContext(ioDispatcher) {
+        val safeLimit = limit.coerceIn(1, 5000)
+        val safeOffset = offset.coerceAtLeast(0)
+        handle.rawQuery(
+            "SELECT id,forms_json,readings_json,romaji_json,glosses_json,tags_json,jlpt,common,translation,notes " +
+                "FROM words WHERE jlpt=? ORDER BY common DESC,id LIMIT $safeLimit OFFSET $safeOffset",
+            arrayOf(level.toString()),
+        ).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.toWordSummary()) }
+        }
+    }
+
     override suspend fun getWord(id: Long): WordSummary? = withContext(ioDispatcher) {
         handle.rawQuery(
             "SELECT id,forms_json,readings_json,romaji_json,glosses_json,tags_json,jlpt,common,translation,notes FROM words WHERE id=?",

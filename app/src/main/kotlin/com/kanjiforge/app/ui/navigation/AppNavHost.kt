@@ -119,6 +119,10 @@ import com.kanjiforge.app.ui.words.WordDetailScreen
 import com.kanjiforge.app.ui.words.WordDetailViewModel
 import com.kanjiforge.app.ui.words.WordListScreen
 import com.kanjiforge.app.ui.words.WordListViewModel
+import com.kanjiforge.app.ui.words.WordQuizScreen
+import com.kanjiforge.app.ui.words.WordQuizViewModel
+import com.kanjiforge.app.ui.words.WordSetsScreen
+import com.kanjiforge.app.ui.words.WordSetsViewModel
 import kotlinx.coroutines.launch
 
 @Composable
@@ -348,7 +352,9 @@ private fun AppShell(
                                                         scope.launch { drawerState.open() }
                                                     } else {
                                                         val activeExit = sessionExitHandler
-                                                        if (currentRouteKey == AppRouteKey.STUDY_SESSION && activeExit != null) {
+                                                        val inActiveQuiz = currentRouteKey == AppRouteKey.STUDY_SESSION ||
+                                                            currentRouteKey == AppRouteKey.WORD_QUIZ
+                                                        if (inActiveQuiz && activeExit != null) {
                                                             activeExit()
                                                         } else {
                                                             navController.popBackStack()
@@ -439,10 +445,13 @@ private fun AppShell(
                     ) { contentPadding ->
                         val maxContentWidth = when (currentRouteKey) {
                             AppRouteKey.TODAY -> 1040.dp
-                            AppRouteKey.STUDY_SESSION -> 880.dp
+                            AppRouteKey.STUDY_SESSION,
+                            AppRouteKey.WORD_QUIZ,
+                            -> 880.dp
                             AppRouteKey.KANJI_DETAIL,
                             AppRouteKey.KANJI_LIST,
                             AppRouteKey.WORD_LIST,
+                            AppRouteKey.WORD_SETS,
                             AppRouteKey.STUDY_SEQUENCES,
                             AppRouteKey.STUDY_LEVELS,
                             AppRouteKey.STUDY_SETS,
@@ -509,8 +518,48 @@ private fun AppShell(
                     }
 
                     composable<WordListRoute> {
-                        val vm = rememberVm("word-list") { WordListViewModel(reference) }
-                        WordListScreen(vm) { id -> navController.navigate(WordDetailRoute(id)) }
+                        val vm = rememberVm("word-list") { WordListViewModel(reference, studyCatalog) }
+                        WordListScreen(
+                            viewModel = vm,
+                            onOpenWordDeck = { level -> navController.navigate(WordSetsRoute(level)) },
+                            onOpen = { id -> navController.navigate(WordDetailRoute(id)) },
+                        )
+                    }
+
+                    composable<WordSetsRoute> { entry ->
+                        val route = entry.toRoute<WordSetsRoute>()
+                        val vm = rememberVm("word-sets-${route.level}") {
+                            WordSetsViewModel(route.level, studyCatalog)
+                        }
+                        WordSetsScreen(
+                            viewModel = vm,
+                            onQuizNextTen = { level ->
+                                navController.navigate(WordQuizRoute(level = level, offset = null, batchSize = 10))
+                            },
+                            onStartSet = { level, offset, batchSize ->
+                                navController.navigate(WordQuizRoute(level = level, offset = offset, batchSize = batchSize))
+                            },
+                        )
+                    }
+
+                    composable<WordQuizRoute> { entry ->
+                        val route = entry.toRoute<WordQuizRoute>()
+                        val vm = rememberVm("word-quiz-${route.level}-${route.offset}-${route.batchSize}") {
+                            WordQuizViewModel(
+                                level = route.level,
+                                offset = route.offset,
+                                batchSize = route.batchSize,
+                                catalog = reference,
+                                store = container.studyStore,
+                                clock = container.clock,
+                                applicationScope = container.applicationScope,
+                            )
+                        }
+                        WordQuizScreen(
+                            viewModel = vm,
+                            registerExitHandler = { handler -> sessionExitHandler = handler },
+                            onExit = { navController.popBackStack() },
+                        )
                     }
 
                     composable<WordDetailRoute> { entry ->
@@ -683,6 +732,8 @@ private fun NavDestination.toAppRouteKey(): AppRouteKey = when {
     hasRoute<KanjiDetailRoute>() -> AppRouteKey.KANJI_DETAIL
     hasRoute<WordListRoute>() -> AppRouteKey.WORD_LIST
     hasRoute<WordDetailRoute>() -> AppRouteKey.WORD_DETAIL
+    hasRoute<WordSetsRoute>() -> AppRouteKey.WORD_SETS
+    hasRoute<WordQuizRoute>() -> AppRouteKey.WORD_QUIZ
     hasRoute<StudySequencesRoute>() -> AppRouteKey.STUDY_SEQUENCES
     hasRoute<StudyLevelsRoute>() -> AppRouteKey.STUDY_LEVELS
     hasRoute<StudySetsRoute>() -> AppRouteKey.STUDY_SETS

@@ -123,16 +123,10 @@ fun StudySequencesScreen(
             contentPadding = PaddingValues(horizontal = if (columns > 1) 24.dp else 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                ScreenHeading(
-                    "STUDY ROOM",
-                    "Choose a kanji sequence",
-                    "Follow an ordered curriculum in focused 10-kanji sets.",
-                )
-            }
             when (val dash = dashboardState) {
                 TodayDashboardState.Loading -> Unit
                 is TodayDashboardState.Ready -> {
+                    item { SectionLabel("Daily review") }
                     item {
                         ForgeCard {
                             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -195,6 +189,14 @@ fun StudySequencesScreen(
                     }
                 }
             }
+            item {
+                Spacer(Modifier.height(6.dp))
+                ScreenHeading(
+                    "STUDY ROOM",
+                    "Choose a kanji sequence",
+                    "Follow an ordered curriculum in focused 10-kanji sets.",
+                )
+            }
             item { SectionLabel("Curated sequences", modifier = Modifier.padding(top = 4.dp)) }
             itemsIndexed(familyRows, key = { _, row -> "sequence-${row.first().name}" }, contentType = { _, _ -> "sequence-row" }) { _, row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -208,7 +210,7 @@ fun StudySequencesScreen(
             }
             item {
                 Text(
-                    "Review intervals follow KanjiForge's local schedule.",
+                    "Review intervals follow the FSRS-5 memory model.",
                     Modifier.padding(vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
