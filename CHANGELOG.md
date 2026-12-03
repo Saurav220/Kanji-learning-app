@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-03
+
 ### Added
 - **JLPT N5–N1 Word Decks, Word Sets & Word Quiz**: Added N5–N1 Word Deck cards to the Words tab (`WordListScreen`), a dedicated `WordSetsScreen` with a 1-tap *"Quiz next 10 words"* CTA and ordered 10-word sets, and a meaning-based `WordQuizScreen` / `WordQuizController` with post-answer kana reading pills, romaji, and Japanese audio reveal backed by FSRS-5 (`ReviewType.WORD`).
 - **Readings on answer across all study modes**: Added an animated post-answer reading panel (color-coded `ReadingChipRow` + `JapaneseSpeechButton` + *"Autoplay Japanese readings"* support) inside Multiple-Choice Quiz (`QuizBody`) and replaced truncated plain-text readings in Writing practice (`WritingPromptCard`) with the full color-coded `ReadingChipRow`.
@@ -23,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Unit tests**: Added coverage for explicit `quizPrompt` route round-trips, session `quizFocus` preference overrides, and missing-data fallback prompt resolution.
 
 ### Changed
+- **App launcher icon**: Replaced the placeholder vector icon with the new illustrated KanjiForge `日` adaptive launcher icon and density mipmap assets.
 - **Tagless color-coded reading pills**: Removed `ON` / `KUN` / `NAME` text prefixes from `ReadingChipRow` / `ReadingPill` in favor of capsule pills (`CircleShape`) with tinted text, a compact inline dot legend (`On`, `Kun`, `Name`), and TalkBack semantics across Study cards and Kanji Detail.
 - **Study screen ordering**: Moved **Daily review** and **Daily practice modes** above **Choose a kanji sequence** and **Curated sequences** in `StudySequencesScreen`, and updated footer copy to reflect FSRS-5 scheduling.
 - **Layered MVVM & Unidirectional Data Flow (UDF)**: Unified screen ViewModels (`TodayViewModel`, `ProgressViewModel`, `StudySequencesViewModel`, `StudyLevelsViewModel`, `StudySetsViewModel`, `SettingsViewModel`, `KanjiListViewModel`, `KanjiDetailViewModel`, `WordDetailViewModel`, `CollectionsViewModel`, `CollectionDetailViewModel`, `KanaLibraryViewModel`, `RadicalsLibraryViewModel`, `OutlierLibraryViewModel`, `StudySessionViewModel`) around `StateFlow` `uiState` with `SharingStarted.WhileSubscribed(5_000)`. Removed `suspend` ViewModel calls and UI callbacks from `CollectionPickerButton`, detail/collection screens, and `StudySessionScreen`, replaced `LifecycleEventObserver` with `LifecycleResumeEffect`, injected `ioDispatcher` into `SettingsViewModel`, and added one-shot snackbar consumption.
