@@ -1,5 +1,7 @@
 package com.kanjiforge.app.ui.sets
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,9 +16,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -35,6 +39,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -54,6 +60,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.domain.CollectionDetailState
+import com.kanjiforge.app.domain.CollectionTransfer
 import com.kanjiforge.app.domain.CollectionsState
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.ResolvedSetMember
@@ -122,6 +129,21 @@ class CollectionsViewModel(
                 }
         }
     }
+
+    fun createFromText(name: String, rawText: String) {
+        val trimmedName = name.trim()
+        val chars = CollectionTransfer.extractImportKanji(rawText)
+        if (trimmedName.isEmpty() || chars.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { studyCatalog.createCollectionWithKanji(trimmedName, chars) }
+                .onSuccess {
+                    statusMessage.value = true to "Imported ${chars.size} kanji into \"$trimmedName\"."
+                }
+                .onFailure {
+                    statusMessage.value = false to (it.message ?: "Could not import kanji text.")
+                }
+        }
+    }
 }
 
 data class CollectionDetailUiState(
@@ -170,11 +192,14 @@ class CollectionDetailViewModel(
     fun onDeletionHandled() {
         isDeleted.value = false
     }
+
+    suspend fun exportAnkiTsv(): String = studyCatalog.exportCollectionAnkiTsv(setId)
 }
 
 @Composable
 fun CollectionsScreen(
     viewModel: CollectionsViewModel,
+    onOpenAnalyzer: () -> Unit = {},
     onOpenCollection: (String) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -182,6 +207,7 @@ fun CollectionsScreen(
     val haptics = rememberKanjiHaptics()
     val name = uiState.draftName
     val statusMessage = uiState.statusMessage
+    var showImportDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
@@ -256,6 +282,36 @@ fun CollectionsScreen(
                         }
                     }
                 }
+                item(key = "collections-import-analyze") {
+                    ForgeCard {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionLabel("Import & analyze")
+                            Text(
+                                "Extract kanji from any pasted passage or jump into the Text Analyzer.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        showImportDialog = true
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                ) { Text("Import text") }
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        onOpenAnalyzer()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                ) { Text("Text analyzer") }
+                            }
+                        }
+                    }
+                }
                 if (current.sets.isEmpty()) {
                     item(key = "collections-empty") {
                         EmptyMessage(
@@ -293,20 +349,90 @@ fun CollectionsScreen(
         }
         item(key = "collections-spacer") { Spacer(Modifier.height(16.dp)) }
     }
+
+    if (showImportDialog) {
+        ImportKanjiTextDialog(
+            onImport = { importName, raw ->
+                viewModel.createFromText(importName, raw)
+                showImportDialog = false
+            },
+            onDismiss = { showImportDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun ImportKanjiTextDialog(
+    onImport: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var rawText by remember { mutableStateOf("") }
+    val extracted = remember(rawText) { CollectionTransfer.extractImportKanji(rawText) }
+    val haptics = rememberKanjiHaptics()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("Import kanji from text") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Collection name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = { rawText = it },
+                    label = { Text("Paste kanji or Japanese text") },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    if (extracted.isEmpty()) "No kanji detected yet."
+                    else "${extracted.size} kanji detected: ${extracted.take(18).joinToString(" ")}${if (extracted.size > 18) "…" else ""}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    haptics(KanjiHaptic.CONFIRM)
+                    onImport(name, rawText)
+                },
+                enabled = name.isNotBlank() && extracted.isNotEmpty(),
+            ) { Text("Create (${extracted.size})") }
+        },
+    )
 }
 
 @Composable
 fun CollectionDetailScreen(
     viewModel: CollectionDetailViewModel,
     defaultQuizFocus: QuizPrompt,
-    onStartStudy: (SessionMode, QuizPrompt?, String) -> Unit,
-    onStartWordStudy: (WordStudyMode, String) -> Unit,
+    onStartStudy: (SessionMode, QuizPrompt?, String, Boolean) -> Unit,
+    onStartWordStudy: (WordStudyMode, String, Boolean) -> Unit,
     onOpenKanji: (Int) -> Unit,
     onOpenWord: (Long) -> Unit,
     onDeleted: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = LocalSnackbarHostState.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberKanjiHaptics()
     var confirmDelete by remember { mutableStateOf(false) }
@@ -314,6 +440,27 @@ fun CollectionDetailScreen(
     var showWordModePicker by remember { mutableStateOf(false) }
     var selectedMode by remember { mutableStateOf(SessionMode.CARDS) }
     var selectedQuizFocus by remember { mutableStateOf(defaultQuizFocus) }
+    var cramMode by remember { mutableStateOf(false) }
+    var wordCramMode by remember { mutableStateOf(false) }
+
+    val exportTsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/tab-separated-values"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = runCatching {
+                    val tsv = viewModel.exportAnkiTsv()
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(tsv.toByteArray(Charsets.UTF_8))
+                    } ?: error("Could not open destination")
+                }.isSuccess
+                snackbarHostState?.showSnackbar(
+                    if (ok) "Exported Anki TSV." else "Could not export TSV.",
+                    duration = SnackbarDuration.Short,
+                )
+            }
+        }
+    }
 
     LaunchedEffect(uiState.isDeleted) {
         if (uiState.isDeleted) {
@@ -377,6 +524,19 @@ fun CollectionDetailScreen(
                                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                     ) { Text("Study words") }
                                 }
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        val slug = current.set.name.trim()
+                                            .replace(Regex("""[^A-Za-z0-9_-]+"""), "-")
+                                            .trim('-')
+                                            .ifEmpty { "collection" }
+                                        exportTsvLauncher.launch("kanjiforge-$slug.tsv")
+                                    },
+                                    enabled = current.members.isNotEmpty(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                ) { Text("Export Anki") }
                                 OutlinedButton(
                                     onClick = {
                                         haptics(KanjiHaptic.TAP)
@@ -461,10 +621,12 @@ fun CollectionDetailScreen(
                     onSelectMode = { selectedMode = it },
                     selectedQuizFocus = selectedQuizFocus,
                     onSelectQuizFocus = { selectedQuizFocus = it },
+                    cramMode = cramMode,
+                    onToggleCramMode = { cramMode = it },
                     onStart = {
                         showModePicker = false
                         val focus = if (selectedMode == SessionMode.QUIZ) selectedQuizFocus else null
-                        onStartStudy(selectedMode, focus, current.set.id)
+                        onStartStudy(selectedMode, focus, current.set.id, cramMode)
                     },
                     onDismiss = { showModePicker = false },
                 )
@@ -476,13 +638,30 @@ fun CollectionDetailScreen(
                     containerColor = MaterialTheme.colorScheme.surface,
                     title = { Text("Study collection words") },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Cram mode", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = wordCramMode,
+                                    onCheckedChange = {
+                                        haptics(KanjiHaptic.TICK)
+                                        wordCramMode = it
+                                    },
+                                )
+                            }
                             WordStudyMode.entries.forEach { mode ->
                                 OutlinedButton(
                                     onClick = {
                                         haptics(KanjiHaptic.TAP)
                                         showWordModePicker = false
-                                        onStartWordStudy(mode, current.set.id)
+                                        onStartWordStudy(mode, current.set.id, wordCramMode)
                                     },
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

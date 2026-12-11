@@ -12,6 +12,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,26 +35,47 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.AlertDialog
+import com.kanjiforge.app.R
+import com.kanjiforge.app.ui.components.FuriganaText
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,24 +83,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kanjiforge.app.domain.CardDirection
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.Rating
+import com.kanjiforge.app.domain.RomajiConverter
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.StrokeMatchFeedback
 import com.kanjiforge.app.domain.StrokeMatcher
@@ -221,10 +255,14 @@ fun StudySessionScreen(
                 state = current,
                 onReveal = viewModel::reveal,
                 onRate = viewModel::rate,
+                onSkip = viewModel::skipCurrentCard,
                 onUndo = viewModel::undoLastRating,
                 onToggleGuidedStrokeCheck = viewModel::toggleGuidedStrokeCheck,
                 onSelectQuizOption = viewModel::selectQuizOption,
+                onSubmitTypedAnswer = viewModel::submitTypedAnswer,
                 onAdvanceQuiz = viewModel::advanceAfterQuiz,
+                onBuryCard = viewModel::buryCurrentCard,
+                onSuspendCard = viewModel::suspendCurrentCard,
             )
         }
     }
@@ -283,10 +321,14 @@ private fun ActiveSessionContent(
     state: StudySessionUiState.Active,
     onReveal: () -> Unit,
     onRate: (Rating) -> Unit,
+    onSkip: () -> Unit,
     onUndo: () -> Unit,
     onToggleGuidedStrokeCheck: (Boolean) -> Unit,
     onSelectQuizOption: (String?) -> Unit,
+    onSubmitTypedAnswer: (String) -> Unit,
     onAdvanceQuiz: () -> Unit,
+    onBuryCard: () -> Unit,
+    onSuspendCard: () -> Unit,
 ) {
     val card = state.card
     val speech = LocalSpeechSpeaker.current
@@ -295,18 +337,59 @@ private fun ActiveSessionContent(
     val reduceMotion = rememberReduceMotion()
     val themeColors = KanjiForgeTheme.colors
     var writingSuggestedRating by remember(state.index, card.summary.code) { mutableStateOf<Rating?>(null) }
+    var cardMenuOpen by remember { mutableStateOf(false) }
+    var showSrsOptions by remember { mutableStateOf(false) }
+    var showRomajiTiles by rememberSaveable { mutableStateOf(true) }
     val modeLabel = when (state.mode) {
         SessionMode.CARDS -> "Flashcards"
-        SessionMode.QUIZ -> state.quizFocus?.let { "Multiple choice · ${it.displayLabel()}" } ?: "Multiple choice"
+        SessionMode.QUIZ -> state.quizFocus?.let { "Quiz · ${it.displayLabel()}" } ?: "Multiple choice"
         SessionMode.WRITING -> "Writing practice"
     }
 
+    val isListeningQuiz = state.mode == SessionMode.QUIZ && card.quiz?.isListening == true
     val quizAnswered = state.mode == SessionMode.QUIZ && card.quiz?.selectedAnswer != null
-    val shouldSpeakOnReveal = (state.mode == SessionMode.CARDS && card.revealed) || quizAnswered
+    val shouldSpeakOnReveal = (state.mode == SessionMode.CARDS && (card.isNewCard || card.revealed)) || quizAnswered
+    LaunchedEffect(state.index, card.summary.code, isListeningQuiz, speechReady) {
+        if (isListeningQuiz && speechReady && card.spokenReading.isNotBlank()) {
+            speech.speak(card.spokenReading)
+        }
+    }
     LaunchedEffect(state.index, card.summary.code, shouldSpeakOnReveal, state.autoPlayAudio, speechReady) {
         if (shouldSpeakOnReveal && state.autoPlayAudio && speechReady && card.spokenReading.isNotBlank()) {
             speech.speak(card.spokenReading)
         }
+    }
+
+    if (state.mode == SessionMode.CARDS) {
+        SrsGuidedStudyContent(
+            state = state,
+            card = card,
+            showRomaji = showRomajiTiles,
+            onToggleRomaji = { showRomajiTiles = !showRomajiTiles },
+            showOptionsDialog = showSrsOptions,
+            onOpenOptionsDialog = { showSrsOptions = true },
+            onDismissOptionsDialog = { showSrsOptions = false },
+            onReveal = onReveal,
+            onRate = onRate,
+            onSkip = onSkip,
+            onUndo = onUndo,
+            onBuryCard = onBuryCard,
+            onSuspendCard = onSuspendCard,
+        )
+        return
+    }
+
+    if (state.mode == SessionMode.QUIZ) {
+        MultipleChoiceQuizContent(
+            state = state,
+            card = card,
+            onSelectQuizOption = onSelectQuizOption,
+            onSubmitTypedAnswer = onSubmitTypedAnswer,
+            onAdvanceQuiz = onAdvanceQuiz,
+            onBuryCard = onBuryCard,
+            onSuspendCard = onSuspendCard,
+        )
+        return
     }
 
     Column(
@@ -326,32 +409,59 @@ private fun ActiveSessionContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val headerText = state.headerSubtitle?.let { "$modeLabel · $it" } ?: modeLabel
-                Text(
-                    text = headerText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                Row(
                     modifier = Modifier.weight(1f),
-                )
-                if (state.canUndo && state.mode != SessionMode.QUIZ) {
-                    TextButton(
-                        onClick = {
-                            haptics(KanjiHaptic.TICK)
-                            onUndo()
-                        },
-                        enabled = !state.isSubmitting,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.Undo,
-                            contentDescription = "Undo last rating",
-                            modifier = Modifier.size(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = headerText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (state.cramMode) {
+                        MetaPill(
+                            text = "CRAM",
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Undo", style = MaterialTheme.typography.labelMedium)
                     }
                 }
-                Spacer(Modifier.width(8.dp))
+                Box {
+                    IconButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            cardMenuOpen = true
+                        },
+                        enabled = !state.isSubmitting,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.MoreVert,
+                            contentDescription = "Card actions",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    DropdownMenu(expanded = cardMenuOpen, onDismissRequest = { cardMenuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Bury until tomorrow") },
+                            onClick = {
+                                cardMenuOpen = false
+                                onBuryCard()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Suspend card") },
+                            onClick = {
+                                cardMenuOpen = false
+                                onSuspendCard()
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = "${state.index + 1} / ${state.total}",
                     style = MaterialTheme.typography.labelMedium,
@@ -384,27 +494,7 @@ private fun ActiveSessionContent(
             val shownCard = shown.card
 
             when (shown.mode) {
-                SessionMode.CARDS -> FlashcardBody(
-                    shown = shown,
-                    card = shownCard,
-                    reduceMotion = reduceMotion,
-                    onReveal = onReveal,
-                )
-                SessionMode.QUIZ -> {
-                    val quiz = shownCard.quiz
-                    if (quiz != null) {
-                        QuizBody(
-                            card = shownCard,
-                            quiz = quiz,
-                            reduceMotion = reduceMotion,
-                            isSubmitting = shown.isSubmitting,
-                            onSelectOption = { option ->
-                                haptics(if (option == quiz.correctAnswer) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
-                                onSelectQuizOption(option)
-                            },
-                        )
-                    }
-                }
+                SessionMode.CARDS, SessionMode.QUIZ -> Box(Modifier.fillMaxSize())
                 SessionMode.WRITING -> WritingBody(
                     cardIndex = shown.index,
                     card = shownCard,
@@ -429,106 +519,7 @@ private fun ActiveSessionContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     when (state.mode) {
-                        SessionMode.CARDS -> {
-                            if (!card.revealed) {
-                                Button(
-                                    onClick = {
-                                        haptics(KanjiHaptic.TAP)
-                                        onReveal()
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                                ) {
-                                    Text("Reveal answer", style = MaterialTheme.typography.labelLarge)
-                                }
-                            } else {
-                                RatingButtons(
-                                    enabled = !state.isSubmitting,
-                                    previews = card.ratingPreviews,
-                                    onRate = onRate,
-                                )
-                            }
-                        }
-
-                        SessionMode.QUIZ -> {
-                            val quiz = card.quiz
-                            if (quiz != null) {
-                                if (quiz.selectedAnswer == null) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            haptics(KanjiHaptic.TAP)
-                                            onSelectQuizOption(null)
-                                        },
-                                        enabled = !state.isSubmitting,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                    ) {
-                                        Text("I don't know", style = MaterialTheme.typography.labelLarge)
-                                    }
-                                } else {
-                                    val verdictIcon = when {
-                                        quiz.wasCorrect -> Icons.Outlined.CheckCircle
-                                        quiz.didNotKnow -> Icons.Outlined.Info
-                                        else -> Icons.Outlined.Cancel
-                                    }
-                                    val verdictColor = when {
-                                        quiz.wasCorrect -> themeColors.onSuccessContainer
-                                        quiz.didNotKnow -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        else -> MaterialTheme.colorScheme.onErrorContainer
-                                    }
-                                    val bannerColor = when {
-                                        quiz.wasCorrect -> themeColors.successContainer
-                                        quiz.didNotKnow -> MaterialTheme.colorScheme.surfaceVariant
-                                        else -> MaterialTheme.colorScheme.errorContainer
-                                    }
-                                    Surface(
-                                        color = bannerColor,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Icon(verdictIcon, contentDescription = null, tint = verdictColor)
-                                            Column(Modifier.weight(1f)) {
-                                                Text(
-                                                    when {
-                                                        quiz.wasCorrect -> "Correct"
-                                                        quiz.didNotKnow -> "Keep this one in mind"
-                                                        else -> "Not quite"
-                                                    },
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = verdictColor,
-                                                )
-                                                Text(
-                                                    "Answer: ${quiz.correctAnswer}",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = verdictColor,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Button(
-                                        onClick = {
-                                            haptics(KanjiHaptic.TAP)
-                                            onAdvanceQuiz()
-                                        },
-                                        enabled = !state.isSubmitting,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                                    ) {
-                                        Text(
-                                            if (state.index + 1 >= state.total) "Finish session" else "Next",
-                                            style = MaterialTheme.typography.labelLarge,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
+                        SessionMode.CARDS, SessionMode.QUIZ -> Unit
                         SessionMode.WRITING -> {
                             RatingButtons(
                                 enabled = !state.isSubmitting,
@@ -545,205 +536,654 @@ private fun ActiveSessionContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FlashcardBody(
-    shown: StudySessionUiState.Active,
+private fun SrsGuidedStudyContent(
+    state: StudySessionUiState.Active,
     card: StudyCardState,
-    reduceMotion: Boolean,
+    showRomaji: Boolean,
+    onToggleRomaji: () -> Unit,
+    showOptionsDialog: Boolean,
+    onOpenOptionsDialog: () -> Unit,
+    onDismissOptionsDialog: () -> Unit,
     onReveal: () -> Unit,
+    onRate: (Rating) -> Unit,
+    onSkip: () -> Unit,
+    onUndo: () -> Unit,
+    onBuryCard: () -> Unit,
+    onSuspendCard: () -> Unit,
 ) {
-    val readings = card.detail.on + card.detail.kun
-    val scrollState = rememberScrollState()
     val haptics = rememberKanjiHaptics()
     val colors = KanjiForgeTheme.colors
+    val speech = LocalSpeechSpeaker.current
+    val scope = rememberCoroutineScope()
+    val showStudyDetails = card.isNewCard || card.revealed
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
+
+    LaunchedEffect(state.index, card.summary.code) {
+        if (pagerState.currentPage != 0) {
+            pagerState.scrollToPage(0)
+        }
+    }
+
+    val promptText = when {
+        card.isNewCard -> "Here's a new kanji. Take some time to study this now and you will be quizzed later."
+        !card.revealed -> "Try to recall the readings and meaning for this kanji, then tap to reveal."
+        else -> "How well did you remember this kanji? Rate your recall below."
+    }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = if (!card.revealed) Arrangement.Center else Arrangement.Top,
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ForgeCard(
+        ForgeProgressBar(
+            progress = ((state.index + 1f) / state.total.coerceAtLeast(1)).coerceIn(0f, 1f),
+            height = 2.dp,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Column(
             modifier = Modifier
+                .widthIn(max = 680.dp)
                 .fillMaxWidth()
-                .then(
-                    if (!card.revealed) {
-                        Modifier.clickable {
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.mascot_tanuki),
+                    contentDescription = "Guided Study mascot",
+                    modifier = Modifier.size(72.dp),
+                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val bubbleBg = MaterialTheme.colorScheme.surfaceContainerHigh
+                    Canvas(modifier = Modifier.size(width = 8.dp, height = 14.dp)) {
+                        val path = Path().apply {
+                            moveTo(size.width, 0f)
+                            lineTo(0f, size.height / 2f)
+                            lineTo(size.width, size.height)
+                            close()
+                        }
+                        drawPath(path = path, color = bubbleBg)
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = bubbleBg,
+                        border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.65f)),
+                    ) {
+                        Text(
+                            text = promptText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (state.cramMode) {
+                    MetaPill(
+                        text = "CRAM",
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                    Spacer(Modifier.weight(1f))
+                }
+                Text(
+                    text = "#${card.summary.sequence ?: (state.index + 1)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                card.summary.jlpt?.let { jlpt ->
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = "N$jlpt",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 680.dp)
+                .fillMaxWidth(),
+        ) {
+            if (!showStudyDetails) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable {
                             haptics(KanjiHaptic.TAP)
                             onReveal()
                         }
-                    } else {
-                        Modifier
-                    },
-                ),
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ThreeStyleKanjiShowcase(
+                        cardKey = state.index to card.summary.code,
+                        character = card.summary.character,
+                        strokePaths = card.detail.strokePaths,
+                        interactiveStrokes = false,
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    Text(
+                        text = "Tap to reveal",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    when (page) {
+                        0 -> SrsOverviewPage(
+                            cardKey = state.index to card.summary.code,
+                            card = card,
+                            showRomaji = showRomaji,
+                        )
+                        1 -> SrsStrokeOrderPage(card = card)
+                        2 -> SrsVocabularyPage(card = card)
+                        3 -> SrsSentencesPage(card = card)
+                        else -> SrsComponentsPage(card = card)
+                    }
+                }
+            }
+        }
+
+        if (showStudyDetails) {
+            Row(
+                modifier = Modifier.padding(bottom = 12.dp, top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(5) { idx ->
+                    val selected = pagerState.currentPage == idx
+                    Box(
+                        modifier = Modifier
+                            .size(if (selected) 8.dp else 7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                },
+                            )
+                            .clickable {
+                                haptics(KanjiHaptic.TICK)
+                                scope.launch { pagerState.animateScrollToPage(idx) }
+                            },
+                    )
+                }
+            }
+        }
+
+        Surface(
+            color = Color.Transparent,
+            modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = if (!card.revealed) 300.dp else 0.dp)
-                    .padding(28.dp),
-                verticalArrangement = if (!card.revealed) Arrangement.Center else Arrangement.spacedBy(18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    if (card.isNewCard) "New kanji" else when (card.cardDirection) {
-                        CardDirection.MEANING -> "Meaning"
-                        CardDirection.READING -> "Reading"
-                        CardDirection.KANJI -> "Character"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                if (!card.revealed) Spacer(Modifier.height(18.dp))
-                if (card.isNewCard && shown.index == 0 && !card.revealed) {
-                    Text(
-                        "Study this character, then reveal its meaning and readings.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-                if (card.cardDirection == CardDirection.KANJI) {
-                    Text(
-                        text = card.summary.character,
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 92.sp,
-                        lineHeight = 104.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                    )
-                } else {
-                    Text(
-                        when (card.cardDirection) {
-                            CardDirection.MEANING -> card.summary.meaning.ifBlank { card.detail.translation.ifBlank { card.summary.character } }
-                            CardDirection.READING -> readings.firstOrNull() ?: card.summary.meaning
-                            CardDirection.KANJI -> card.summary.character
-                        },
-                        style = MaterialTheme.typography.displaySmall,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                if (!card.revealed) {
-                    Spacer(Modifier.height(22.dp))
-                    Text(
-                        "Tap card to reveal",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = card.revealed,
-                    enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(200)),
-                    exit = ExitTransition.None,
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                        if (card.cardDirection != CardDirection.KANJI) {
-                            Text(
-                                card.summary.character,
-                                fontFamily = FontFamily.Serif,
-                                fontSize = 64.sp,
-                                lineHeight = 72.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-
+                when {
+                    card.isNewCard -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    card.summary.meaning.ifBlank { "Meaning unavailable" },
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                if (card.detail.translation.isNotBlank() && card.detail.translation != card.summary.meaning) {
-                                    Text(
-                                        card.detail.translation,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
+                            SrsGearButton(onClick = onOpenOptionsDialog)
                             Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            ) {
-                                JapaneseSpeechButton(card.spokenReading)
-                            }
-                        }
-
-                        if (card.detail.on.isNotEmpty() || card.detail.kun.isNotEmpty()) {
-                            ReadingChipRow(on = card.detail.on, kun = card.detail.kun)
-                        }
-
-                        val meta = listOfNotNull(
-                            card.summary.jlpt?.let { "JLPT N$it" },
-                            card.summary.strokeCount?.let { "$it strokes" },
-                        )
-                        if (meta.isNotEmpty()) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                meta.forEach { label ->
-                                    MetaPill(text = label)
-                                }
-                            }
-                        }
-
-                        if (card.userNote.isNotBlank()) {
-                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !state.isSubmitting, role = Role.Button) {
+                                        haptics(KanjiHaptic.TAP)
+                                        onSkip()
+                                    },
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.fillMaxWidth(),
+                                border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.7f)),
                             ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
                                     Text(
-                                        "PERSONAL NOTE",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        card.userNote,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = "SKIP",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
                             }
-                        }
-
-                        if (card.detail.strokePaths.isNotEmpty()) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            Button(
+                                onClick = {
+                                    haptics(KanjiHaptic.CONFIRM)
+                                    onRate(Rating.GOOD)
+                                },
+                                enabled = !state.isSubmitting,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) {
-                                StrokePathCanvas(
-                                    paths = card.detail.strokePaths,
-                                    modifier = Modifier.widthIn(max = 172.dp).fillMaxWidth().aspectRatio(1f),
-                                    showGuide = true,
-                                    activeCount = 0,
+                                Text(
+                                    text = "NEXT",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
                                 )
                             }
                         }
+                    }
+                    !card.revealed -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SrsGearButton(onClick = onOpenOptionsDialog)
+                            Button(
+                                onClick = {
+                                    haptics(KanjiHaptic.TAP)
+                                    onReveal()
+                                },
+                                enabled = !state.isSubmitting,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = "REVEAL ANSWER",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Rate your recall",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    haptics(KanjiHaptic.TICK)
+                                    onOpenOptionsDialog()
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Options", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        RatingButtons(
+                            enabled = !state.isSubmitting,
+                            showHeader = false,
+                            previews = card.ratingPreviews,
+                            onRate = onRate,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showOptionsDialog) {
+        SrsCardOptionsDialog(
+            showRomaji = showRomaji,
+            canUndo = state.canUndo,
+            canSpeak = card.spokenReading.isNotBlank(),
+            onToggleRomaji = onToggleRomaji,
+            onSpeak = { speech.speak(card.spokenReading) },
+            onUndo = {
+                onDismissOptionsDialog()
+                onUndo()
+            },
+            onBury = {
+                onDismissOptionsDialog()
+                onBuryCard()
+            },
+            onSuspend = {
+                onDismissOptionsDialog()
+                onSuspendCard()
+            },
+            onDismiss = onDismissOptionsDialog,
+        )
+    }
+}
+
+@Composable
+private fun SrsGearButton(onClick: () -> Unit) {
+    val haptics = rememberKanjiHaptics()
+    val colors = KanjiForgeTheme.colors
+    Surface(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .semantics { contentDescription = "Card study options" }
+            .clickable(role = Role.Button) {
+                haptics(KanjiHaptic.TAP)
+                onClick()
+            },
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.7f)),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Outlined.Settings,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThreeStyleKanjiShowcase(
+    cardKey: Any,
+    character: String,
+    strokePaths: List<String>,
+    interactiveStrokes: Boolean,
+) {
+    val haptics = rememberKanjiHaptics()
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = character,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 64.sp,
+            lineHeight = 72.sp,
+            fontWeight = FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (strokePaths.isNotEmpty()) {
+            val playback = rememberStrokePlaybackController(
+                resetKey = cardKey,
+                totalStrokes = strokePaths.size,
+                initialShowGuide = false,
+            )
+            val isAnimatingOrStepping = playback.state.isPlaying || playback.state.visibleCount > 0
+            val activeStrokes = if (isAnimatingOrStepping) playback.state.visibleCount else strokePaths.size
+            StrokePathCanvas(
+                paths = strokePaths,
+                modifier = Modifier
+                    .size(96.dp)
+                    .then(
+                        if (interactiveStrokes) {
+                            Modifier.clickable {
+                                haptics(KanjiHaptic.TICK)
+                                playback.togglePlay()
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
+                showGuide = false,
+                activeCount = activeStrokes,
+                drawBackground = false,
+                animateActiveStroke = isAnimatingOrStepping,
+                showStrokeNumbers = false,
+            )
+        } else {
+            Text(
+                text = character,
+                fontFamily = FontFamily.Serif,
+                fontSize = 74.sp,
+                lineHeight = 82.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Text(
+            text = character,
+            fontFamily = FontFamily.Serif,
+            fontSize = 64.sp,
+            lineHeight = 72.sp,
+            fontWeight = FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun SrsReadingTileRow(
+    card: StudyCardState,
+    showRomaji: Boolean,
+) {
+    val colors = KanjiForgeTheme.colors
+    val haptics = rememberKanjiHaptics()
+    val speech = LocalSpeechSpeaker.current
+    val readings = remember(card.summary.code, card.detail.on, card.detail.kun) {
+        card.detail.on.filter(String::isNotBlank).take(4).map { it to true } +
+            card.detail.kun.filter(String::isNotBlank).take(4).map { it to false }
+    }
+    if (readings.isEmpty()) return
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        readings.forEach { (reading, isOn) ->
+            val containerColor = if (isOn) colors.readingOnContainer else colors.readingKunContainer
+            val contentColor = if (isOn) colors.onReadingOn else colors.onReadingKun
+            val romaji = remember(reading) { RomajiConverter.kanaToRomaji(reading) }
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = containerColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        haptics(KanjiHaptic.TAP)
+                        speech.speak(reading)
+                    },
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    if (showRomaji && romaji.isNotBlank()) {
+                        Text(
+                            text = romaji,
+                            fontSize = 15.sp,
+                            lineHeight = 18.sp,
+                            color = contentColor,
+                        )
+                    }
+                    Text(
+                        text = reading,
+                        fontSize = 15.sp,
+                        lineHeight = 18.sp,
+                        color = contentColor,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SrsOverviewPage(
+    cardKey: Any,
+    card: StudyCardState,
+    showRomaji: Boolean,
+) {
+    val meaningText = card.summary.meaning.ifBlank { card.detail.translation.ifBlank { "Meaning unavailable" } }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        ThreeStyleKanjiShowcase(
+            cardKey = cardKey,
+            character = card.summary.character,
+            strokePaths = card.detail.strokePaths,
+            interactiveStrokes = true,
+        )
+
+        Spacer(Modifier.height(28.dp))
+        SrsReadingTileRow(card = card, showRomaji = showRomaji)
+
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = meaningText,
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun SrsStrokeOrderPage(card: StudyCardState) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (card.detail.strokePaths.isEmpty()) {
+            Text(
+                text = "Stroke order data is not available for this kanji.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            val playback = rememberStrokePlaybackController(
+                resetKey = "srs-stroke-${card.summary.code}",
+                totalStrokes = card.detail.strokePaths.size,
+                initialShowGuide = true,
+            )
+            Text(
+                text = "STROKE ORDER · ${card.detail.strokePaths.size} STROKES",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(14.dp))
+            StrokePathCanvas(
+                paths = card.detail.strokePaths,
+                modifier = Modifier.size(184.dp),
+                showGuide = playback.state.showGuide,
+                activeCount = playback.state.visibleCount,
+                drawBackground = true,
+                showStrokeNumbers = true,
+            )
+            Spacer(Modifier.height(16.dp))
+            StrokeOrderControls(
+                state = playback.state,
+                onTogglePlay = playback::togglePlay,
+                onStepNext = playback::stepNext,
+                showGuideToggle = true,
+                onToggleGuide = playback::toggleGuide,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SrsVocabularyPage(card: StudyCardState) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "EXAMPLE WORDS",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (card.detail.words.isEmpty()) {
+            Text(
+                text = "No example words recorded for this kanji.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            card.detail.words.take(6).forEach { word ->
+                val form = word.forms.firstOrNull().orEmpty().ifBlank { word.readings.firstOrNull().orEmpty() }
+                val reading = word.readings.firstOrNull().orEmpty()
+                val gloss = word.glosses.take(3).joinToString("; ").ifBlank { word.translation }
+                ForgeCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                Text(
+                                    text = form,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (reading.isNotBlank() && reading != form) {
+                                    Text(
+                                        text = reading,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            if (gloss.isNotBlank()) {
+                                Text(
+                                    text = gloss,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        JapaneseSpeechButton(reading.ifBlank { form })
                     }
                 }
             }
@@ -752,148 +1192,710 @@ private fun FlashcardBody(
 }
 
 @Composable
-private fun QuizBody(
-    card: StudyCardState,
-    quiz: QuizQuestionState,
-    reduceMotion: Boolean,
-    isSubmitting: Boolean,
-    onSelectOption: (String) -> Unit,
-) {
-    val themeColors = KanjiForgeTheme.colors
-    val scrollState = rememberScrollState()
-    val optionLabels = listOf("A", "B", "C", "D", "E", "F")
-    val answered = quiz.selectedAnswer != null
-    val hasReadings = card.detail.on.isNotEmpty() || card.detail.kun.isNotEmpty()
-
+private fun SrsSentencesPage(card: StudyCardState) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ForgeCard {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    when (quiz.prompt) {
-                        QuizPrompt.MEANING -> "What does this kanji mean?"
-                        QuizPrompt.READING -> "Which reading is correct?"
-                        QuizPrompt.WORD -> "Which word uses this kanji?"
-                        QuizPrompt.SENTENCE -> "Which sentence uses this kanji?"
-                        QuizPrompt.MIXED -> "Choose the best answer"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    card.summary.character,
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 80.sp,
-                    lineHeight = 90.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                AnimatedVisibility(
-                    visible = answered && hasReadings,
-                    enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(200)),
-                    exit = ExitTransition.None,
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Text(
+            text = "EXAMPLE SENTENCES",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (card.detail.sentences.isEmpty()) {
+            Text(
+                text = "No example sentences available for this kanji.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            card.detail.sentences.take(4).forEach { sentence ->
+                ForgeCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            ReadingChipRow(
-                                on = card.detail.on,
-                                kun = card.detail.kun,
-                                modifier = Modifier.weight(1f),
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FuriganaText(
+                                rawText = sentence.text,
+                                style = MaterialTheme.typography.bodyLarge,
+                                showReadings = true,
                             )
-                            if (card.spokenReading.isNotBlank()) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                ) {
-                                    JapaneseSpeechButton(
-                                        text = card.spokenReading,
-                                        contentDescription = "Play character reading",
-                                    )
-                                }
+                            if (sentence.translation.isNotBlank()) {
+                                Text(
+                                    text = sentence.translation,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            quiz.options.forEachIndexed { index, option ->
-                val answered = quiz.selectedAnswer != null
-                val correctOption = answered && option == quiz.correctAnswer
-                val wrongChoice = quiz.selectedAnswer == option && option != quiz.correctAnswer
-                val optionColor = when {
-                    !answered -> MaterialTheme.colorScheme.surface
-                    correctOption -> themeColors.successContainer
-                    wrongChoice -> MaterialTheme.colorScheme.errorContainer
-                    else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
-                }
-                val borderColor = when {
-                    !answered -> themeColors.cardBorder
-                    correctOption -> themeColors.ratingGood.copy(alpha = 0.7f)
-                    wrongChoice -> MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
-                    else -> themeColors.cardBorder.copy(alpha = 0.5f)
-                }
-                val contentColor = when {
-                    correctOption -> themeColors.onSuccessContainer
-                    wrongChoice -> MaterialTheme.colorScheme.onErrorContainer
-                    else -> MaterialTheme.colorScheme.onSurface
-                }
-
-                ForgeCard(
-                    onClick = { onSelectOption(option) },
-                    enabled = !answered && !isSubmitting,
-                    containerColor = optionColor,
-                    borderColor = borderColor,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(contentColor.copy(alpha = 0.10f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = optionLabels.getOrElse(index) { "${index + 1}" },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = contentColor,
-                            )
-                        }
-                        Text(
-                            option,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = contentColor,
-                        )
-                        if (correctOption) {
-                            Icon(Icons.Outlined.CheckCircle, contentDescription = "Correct option", tint = contentColor)
-                        } else if (wrongChoice) {
-                            Icon(Icons.Outlined.Cancel, contentDescription = "Selected wrong option", tint = contentColor)
-                        }
+                        JapaneseSpeechButton(sentence.plainText)
                     }
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SrsComponentsPage(card: StudyCardState) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "COMPONENTS & DETAILS",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val meta = listOfNotNull(
+            card.summary.jlpt?.let { "JLPT N$it" },
+            card.summary.grade?.let { "Grade $it" },
+            card.summary.strokeCount?.let { "$it strokes" },
+        )
+        if (meta.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                meta.forEach { MetaPill(text = it) }
+            }
+        }
+        if (card.detail.decomposition.isNotBlank()) {
+            ForgeCard {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Decomposition", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(card.detail.decomposition, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+        if (card.detail.radicals.isNotEmpty()) {
+            ForgeCard {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Radicals", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        card.detail.radicals.forEach { rad ->
+                            MetaPill(text = "${rad.character} · ${rad.meaning}")
+                        }
+                    }
+                }
+            }
+        }
+        if (card.userNote.isNotBlank()) {
+            ForgeCard {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Personal note", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(card.userNote, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        if (card.detail.notes.isNotBlank()) {
+            ForgeCard {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Reference note", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(card.detail.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SrsCardOptionsDialog(
+    showRomaji: Boolean,
+    canUndo: Boolean,
+    canSpeak: Boolean,
+    onToggleRomaji: () -> Unit,
+    onSpeak: () -> Unit,
+    onUndo: () -> Unit,
+    onBury: () -> Unit,
+    onSuspend: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Study options",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close")
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onToggleRomaji() }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Show romaji on reading tiles",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.Switch(
+                        checked = showRomaji,
+                        onCheckedChange = { onToggleRomaji() },
+                    )
+                }
+                if (canSpeak) {
+                    OutlinedButton(
+                        onClick = onSpeak,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Speak pronunciation")
+                    }
+                }
+                if (canUndo) {
+                    OutlinedButton(
+                        onClick = onUndo,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Undo last rating")
+                    }
+                }
+                OutlinedButton(
+                    onClick = onBury,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Bury until tomorrow")
+                }
+                OutlinedButton(
+                    onClick = onSuspend,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Suspend card")
+                }
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+@Composable
+private fun MultipleChoiceQuizContent(
+    state: StudySessionUiState.Active,
+    card: StudyCardState,
+    onSelectQuizOption: (String?) -> Unit,
+    onSubmitTypedAnswer: (String) -> Unit,
+    onAdvanceQuiz: () -> Unit,
+    onBuryCard: () -> Unit,
+    onSuspendCard: () -> Unit,
+) {
+    val quiz = card.quiz ?: return
+    val themeColors = KanjiForgeTheme.colors
+    val haptics = rememberKanjiHaptics()
+    val speech = LocalSpeechSpeaker.current
+    val speechReady by speech.isReady.collectAsStateWithLifecycle()
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    var isPaused by remember { mutableStateOf(false) }
+    var typedInput by remember(state.index, card.summary.code) { mutableStateOf("") }
+    val answered = quiz.selectedAnswer != null
+
+    LaunchedEffect(isPaused) {
+        while (!isPaused) {
+            delay(1_000L)
+            elapsedSeconds += 1
+        }
+    }
+
+    LaunchedEffect(state.index, card.summary.code, quiz.selectedAnswer, isPaused) {
+        if (quiz.selectedAnswer != null && quiz.wasCorrect && !isPaused) {
+            delay(650L)
+            onAdvanceQuiz()
+        }
+    }
+
+    val timerText = "${elapsedSeconds / 60}:${(elapsedSeconds % 60).toString().padStart(2, '0')}"
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Top quiz HUD bar
+        Surface(
+            color = themeColors.topBarContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 680.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(themeColors.ratingGood),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Check,
+                            contentDescription = "Correct answers",
+                            tint = Color(0xFF141312),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = state.correctCount.toString(),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = themeColors.topBarContent,
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(themeColors.ratingAgain),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            contentDescription = "Incorrect answers",
+                            tint = Color(0xFF141312),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = state.wrongCount.toString(),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = themeColors.topBarContent,
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = timerText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            isPaused = !isPaused
+                        },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                            contentDescription = if (isPaused) "Resume quiz" else "Pause quiz",
+                            tint = themeColors.topBarContent,
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 0.75.dp, color = themeColors.dockBorder.copy(alpha = 0.6f))
+            }
+        }
+
+        // Question counter row
+        Row(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${state.index + 1}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = " / ${state.total}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (state.cramMode) {
+                Spacer(Modifier.width(10.dp))
+                MetaPill(
+                    text = "CRAM",
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (!answered && !quiz.isTyped) {
+                TextButton(
+                    onClick = {
+                        haptics(KanjiHaptic.TAP)
+                        onSelectQuizOption(null)
+                    },
+                    enabled = !state.isSubmitting,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "I don't know",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        // Centerpiece Kanji + Reading tiles
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 680.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            if (quiz.isListening && !answered) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            speech.speak(card.spokenReading)
+                        },
+                        enabled = speechReady && card.spokenReading.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.heightIn(min = 52.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (speechReady) "Play audio" else "TTS unavailable")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            speech.speakSlow(card.spokenReading)
+                        },
+                        enabled = speechReady && card.spokenReading.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.heightIn(min = 52.dp),
+                    ) {
+                        Text("0.7× Slow")
+                    }
+                }
+            } else {
+                if (card.detail.strokePaths.isNotEmpty()) {
+                    StrokePathCanvas(
+                        paths = card.detail.strokePaths,
+                        modifier = Modifier.size(144.dp),
+                        showGuide = false,
+                        activeCount = card.detail.strokePaths.size,
+                        drawBackground = false,
+                        animateActiveStroke = false,
+                        showStrokeNumbers = false,
+                    )
+                } else {
+                    Text(
+                        text = card.summary.character,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 112.sp,
+                        lineHeight = 122.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            val showReadings = answered ||
+                (quiz.prompt != QuizPrompt.READING && quiz.prompt != QuizPrompt.TYPED_READING && !quiz.isListening)
+            if (showReadings) {
+                Spacer(Modifier.height(14.dp))
+                SrsReadingTileRow(card = card, showRomaji = true)
+            }
+        }
+
+        // Answer grid / typed recall bottom section
+        Column(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (quiz.isTyped) {
+                val kanaPreview = if (quiz.prompt == QuizPrompt.TYPED_READING && typedInput.isNotBlank()) {
+                    RomajiConverter.toHiragana(typedInput)
+                } else {
+                    ""
+                }
+                ForgeCard {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = typedInput,
+                            onValueChange = { if (!answered) typedInput = it },
+                            enabled = !answered && !state.isSubmitting,
+                            singleLine = true,
+                            label = {
+                                Text(
+                                    if (quiz.prompt == QuizPrompt.TYPED_READING) "Reading (romaji or kana)"
+                                    else "Meaning in English",
+                                )
+                            },
+                            supportingText = if (kanaPreview.isNotBlank()) {
+                                { Text("Preview: $kanaPreview") }
+                            } else {
+                                null
+                            },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (!answered && typedInput.isNotBlank()) {
+                                        onSubmitTypedAnswer(typedInput)
+                                    }
+                                },
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (!answered) {
+                            Button(
+                                onClick = { onSubmitTypedAnswer(typedInput) },
+                                enabled = typedInput.isNotBlank() && !state.isSubmitting,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text("Check answer")
+                            }
+                        } else if (!quiz.wasCorrect) {
+                            Text(
+                                text = "Answer: ${quiz.correctAnswer}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = themeColors.ratingGood,
+                            )
+                        }
+                    }
+                }
+            } else if (quiz.prompt == QuizPrompt.SENTENCE) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    quiz.options.forEach { option ->
+                        QuizAnswerOptionTile(
+                            option = option,
+                            answered = answered,
+                            isCorrectOption = option == quiz.correctAnswer,
+                            isWrongSelected = quiz.selectedAnswer == option && option != quiz.correctAnswer,
+                            enabled = !answered && !state.isSubmitting,
+                            minHeight = 56,
+                            fontSize = 15,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                haptics(if (option == quiz.correctAnswer) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
+                                onSelectQuizOption(option)
+                            },
+                        )
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    quiz.options.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            pair.forEach { option ->
+                                QuizAnswerOptionTile(
+                                    option = option,
+                                    answered = answered,
+                                    isCorrectOption = option == quiz.correctAnswer,
+                                    isWrongSelected = quiz.selectedAnswer == option && option != quiz.correctAnswer,
+                                    enabled = !answered && !state.isSubmitting,
+                                    minHeight = 76,
+                                    fontSize = 18,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        haptics(if (option == quiz.correctAnswer) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
+                                        onSelectQuizOption(option)
+                                    },
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (answered && !quiz.wasCorrect) {
+                Button(
+                    onClick = {
+                        haptics(KanjiHaptic.TAP)
+                        onAdvanceQuiz()
+                    },
+                    enabled = !state.isSubmitting,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = if (state.index + 1 >= state.total) "FINISH" else "NEXT",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+
+    if (isPaused) {
+        AlertDialog(
+            onDismissRequest = { isPaused = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Quiz paused",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { isPaused = false }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Resume quiz")
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { isPaused = false },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    ) {
+                        Text("Resume")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            isPaused = false
+                            onBuryCard()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Bury until tomorrow")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            isPaused = false
+                            onSuspendCard()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Suspend card")
+                    }
+                }
+            },
+            confirmButton = {},
+        )
+    }
+}
+
+@Composable
+private fun QuizAnswerOptionTile(
+    option: String,
+    answered: Boolean,
+    isCorrectOption: Boolean,
+    isWrongSelected: Boolean,
+    enabled: Boolean,
+    minHeight: Int,
+    fontSize: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val themeColors = KanjiForgeTheme.colors
+    val containerColor = when {
+        !answered -> MaterialTheme.colorScheme.surfaceContainerHigh
+        isCorrectOption -> themeColors.successContainer
+        isWrongSelected -> MaterialTheme.colorScheme.errorContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val borderStroke = when {
+        !answered -> BorderStroke(0.75.dp, themeColors.cardBorder.copy(alpha = 0.65f))
+        isCorrectOption -> BorderStroke(1.5.dp, themeColors.ratingGood)
+        isWrongSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+        else -> BorderStroke(0.75.dp, themeColors.cardBorder.copy(alpha = 0.45f))
+    }
+    val textColor = when {
+        !answered -> MaterialTheme.colorScheme.onSurface
+        isCorrectOption -> themeColors.onSuccessContainer
+        isWrongSelected -> MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        modifier = modifier
+            .heightIn(min = minHeight.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        border = borderStroke,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = option,
+                fontSize = fontSize.sp,
+                lineHeight = (fontSize + 4).sp,
+                fontWeight = if (isCorrectOption && answered) FontWeight.SemiBold else FontWeight.Normal,
+                color = textColor,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private enum class WritingGuideLevel(val label: String) {
+    FULL("Full ghost"),
+    DOTS("Start dots"),
+    BLIND("Blind"),
 }
 
 @Composable
@@ -908,23 +1910,43 @@ private fun WritingBody(
     val expectedSamples = remember(card.summary.code, strokes) {
         strokes.map { SvgPathSampler.samplePath(it) }
     }
+    val defaultGuide = remember(cardIndex, card.summary.code, card.reviewIntervalDays) {
+        when {
+            card.reviewIntervalDays >= 14.0 -> WritingGuideLevel.BLIND
+            card.reviewIntervalDays >= 1.0 -> WritingGuideLevel.DOTS
+            else -> WritingGuideLevel.FULL
+        }
+    }
     val haptics = rememberKanjiHaptics()
     var isDrawing by remember { mutableStateOf(false) }
+    var guideLevel by remember(cardIndex, card.summary.code) { mutableStateOf(defaultGuide) }
     var drawnPaths by remember(cardIndex, card.summary.code) { mutableStateOf<List<List<Offset>>>(emptyList()) }
     var matchedStrokeCount by remember(cardIndex, card.summary.code) { mutableStateOf(0) }
+    var strokeScores by remember(cardIndex, card.summary.code) { mutableStateOf<List<Float>>(emptyList()) }
     var mistakes by remember(cardIndex, card.summary.code) { mutableStateOf(0) }
     var hintsUsed by remember(cardIndex, card.summary.code) { mutableStateOf(0) }
     var hintStrokeIndex by remember(cardIndex, card.summary.code) { mutableStateOf<Int?>(null) }
+    var peekingStrokeIndex by remember(cardIndex, card.summary.code) { mutableStateOf<Int?>(null) }
     var feedbackText by remember(cardIndex, card.summary.code) { mutableStateOf<String?>(null) }
     val playbackController = rememberStrokePlaybackController(
         resetKey = cardIndex to card.summary.code,
         totalStrokes = strokes.size,
-        initialShowGuide = true,
+        initialShowGuide = defaultGuide == WritingGuideLevel.FULL,
     )
     val playback = playbackController.state
     val hasReadings = card.detail.on.isNotEmpty() || card.detail.kun.isNotEmpty()
     val guidedActive = guidedCheckEnabled && strokes.isNotEmpty()
     val isGuidedComplete = guidedActive && matchedStrokeCount >= strokes.size
+    val avgAccuracyPct = remember(strokeScores) {
+        if (strokeScores.isEmpty()) null else (strokeScores.average() * 100.0).roundToInt().coerceIn(0, 100)
+    }
+
+    LaunchedEffect(peekingStrokeIndex) {
+        if (peekingStrokeIndex != null) {
+            delay(1600L)
+            peekingStrokeIndex = null
+        }
+    }
 
     LaunchedEffect(cardIndex, card.summary.code, guidedActive, matchedStrokeCount, mistakes, hintsUsed) {
         if (isGuidedComplete) {
@@ -938,7 +1960,8 @@ private fun WritingBody(
     fun WritingPadSurface(modifier: Modifier) {
         Box(modifier) {
             if (strokes.isNotEmpty()) {
-                val showBgGuide = playback.showGuide && !playback.isPlaying
+                val showBgGuide = !playback.isPlaying && guideLevel == WritingGuideLevel.FULL && playback.showGuide
+                val showDots = !playback.isPlaying && guideLevel == WritingGuideLevel.DOTS && playback.showGuide
                 val activeVisible = when {
                     playback.isPlaying -> playback.visibleCount
                     guidedActive -> maxOf(matchedStrokeCount, if (!playback.showGuide) playback.visibleCount else 0)
@@ -951,7 +1974,8 @@ private fun WritingBody(
                     showGuide = showBgGuide,
                     activeCount = activeVisible,
                     drawBackground = true,
-                    hintStrokeIndex = hintStrokeIndex,
+                    hintStrokeIndex = peekingStrokeIndex ?: hintStrokeIndex,
+                    showStartDotsOnly = showDots,
                 )
             } else {
                 StrokePathCanvas(
@@ -983,9 +2007,12 @@ private fun WritingBody(
                         StrokeMatchFeedback.MATCHED -> {
                             haptics(KanjiHaptic.CONFIRM)
                             matchedStrokeCount += 1
+                            strokeScores = strokeScores + result.score
                             hintStrokeIndex = null
+                            peekingStrokeIndex = null
                             feedbackText = if (matchedStrokeCount >= strokes.size) {
-                                "All ${strokes.size} strokes matched!"
+                                val pct = (strokeScores.average() * 100.0).roundToInt().coerceIn(0, 100)
+                                "All ${strokes.size} strokes matched ($pct% accuracy)!"
                             } else {
                                 "Stroke $matchedStrokeCount of ${strokes.size} matched"
                             }
@@ -1077,11 +2104,46 @@ private fun WritingBody(
                     }
                 }
                 if (!feedbackText.isNullOrBlank()) {
-                    Text(
-                        feedbackText.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (hintStrokeIndex != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            feedbackText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (hintStrokeIndex != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isGuidedComplete && avgAccuracyPct != null) {
+                            MetaPill(
+                                text = "Accuracy $avgAccuracyPct%",
+                                containerColor = KanjiForgeTheme.colors.successContainer,
+                                contentColor = KanjiForgeTheme.colors.onSuccessContainer,
+                            )
+                        }
+                    }
+                }
+                if (strokes.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WritingGuideLevel.entries.forEach { level ->
+                            FilterChip(
+                                selected = guideLevel == level,
+                                onClick = {
+                                    haptics(KanjiHaptic.TICK)
+                                    guideLevel = level
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                                label = { Text(level.label) },
+                            )
+                        }
+                    }
                 }
                 if (hasReadings) {
                     ReadingChipRow(on = card.detail.on, kun = card.detail.kun)
@@ -1092,7 +2154,8 @@ private fun WritingBody(
 
     @Composable
     fun DrawingActionRow() {
-        val canReset = drawnPaths.isNotEmpty() || matchedStrokeCount > 0 || hintStrokeIndex != null
+        val canReset = drawnPaths.isNotEmpty() || matchedStrokeCount > 0 || hintStrokeIndex != null || peekingStrokeIndex != null
+        val canPeek = guidedActive && matchedStrokeCount < strokes.size
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1103,6 +2166,7 @@ private fun WritingBody(
                     if (guidedActive) {
                         if (matchedStrokeCount > 0) {
                             matchedStrokeCount -= 1
+                            strokeScores = strokeScores.dropLast(1)
                             feedbackText = null
                         }
                     } else {
@@ -1114,17 +2178,35 @@ private fun WritingBody(
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
                 Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text("Undo", style = MaterialTheme.typography.labelLarge)
+            }
+            if (guidedActive) {
+                OutlinedButton(
+                    onClick = {
+                        haptics(KanjiHaptic.TAP)
+                        hintsUsed += 1
+                        peekingStrokeIndex = matchedStrokeCount
+                    },
+                    enabled = canPeek,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Outlined.Visibility, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Peek", style = MaterialTheme.typography.labelLarge)
+                }
             }
             OutlinedButton(
                 onClick = {
                     haptics(KanjiHaptic.TAP)
                     drawnPaths = emptyList()
                     matchedStrokeCount = 0
+                    strokeScores = emptyList()
                     mistakes = 0
                     hintsUsed = 0
                     hintStrokeIndex = null
+                    peekingStrokeIndex = null
                     feedbackText = null
                 },
                 enabled = canReset,
@@ -1132,7 +2214,7 @@ private fun WritingBody(
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
                 Icon(Icons.Outlined.Clear, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text("Clear", style = MaterialTheme.typography.labelLarge)
             }
         }

@@ -457,4 +457,206 @@ class StudySessionControllerTest {
         assertFalse(restored.canUndo)
         assertTrue("Undoing an unseen card must remove the newly created review", seqStore._reviews.value.isEmpty())
     }
+
+    @Test
+    fun typedRecallListeningCramModeAndSuspendBuryBehaveProperly() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+
+        val d1 = makeDetail(1, "水", "water", "みず")
+        val d2 = makeDetail(2, "火", "fire", "ひ")
+        val d3 = makeDetail(3, "木", "tree", "き")
+        val d4 = makeDetail(4, "山", "mountain", "やま")
+        listOf(d1, d2, d3, d4).forEach(catalog::addKanji)
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 5] = listOf(d1.summary, d2.summary)
+
+        val cramTypedController = StudySessionController(
+            mode = SessionMode.QUIZ,
+            spec = SessionSpec.SequenceSet(StudySequenceFamily.JLPT, 5, offset = 0, batchSize = 10),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 9L,
+            scope = this,
+            quizFocus = QuizPrompt.TYPED_READING,
+            cramMode = true,
+        )
+        advanceUntilIdle()
+
+        val active1 = cramTypedController.state.value as StudySessionUiState.Active
+        assertTrue(active1.cramMode)
+        assertTrue(active1.card.quiz?.isTyped == true)
+        assertTrue(active1.card.ratingPreviews.isEmpty())
+
+        cramTypedController.submitTypedAnswer("mizu")
+        advanceUntilIdle()
+
+        val answered1 = cramTypedController.state.value as StudySessionUiState.Active
+        assertTrue(answered1.card.quiz?.wasCorrect == true)
+        assertTrue("Cram mode must not persist FSRS reviews", store._reviews.value.isEmpty())
+
+        cramTypedController.advanceAfterQuiz()
+        advanceUntilIdle()
+
+        val active2 = cramTypedController.state.value as StudySessionUiState.Active
+        assertEquals("火", active2.card.summary.character)
+        cramTypedController.suspendCurrentCard()
+        advanceUntilIdle()
+
+        assertTrue(store._cardStates.value.any { it.id == "火" && it.suspended })
+        assertTrue(cramTypedController.state.value is StudySessionUiState.Complete)
+
+        val listeningController = StudySessionController(
+            mode = SessionMode.QUIZ,
+            spec = SessionSpec.SequenceSet(StudySequenceFamily.JLPT, 5, offset = 0, batchSize = 10),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 9L,
+            scope = this,
+            quizFocus = QuizPrompt.LISTENING,
+        )
+        advanceUntilIdle()
+        val listeningActive = listeningController.state.value as StudySessionUiState.Active
+        assertEquals(1, listeningActive.total) // suspended "火" excluded!
+        assertTrue(listeningActive.card.quiz?.isListening == true)
+        assertEquals("水 · water", listeningActive.card.quiz?.correctAnswer)
+    }
+
+    @Test
+    fun smartDistractorsIncludeLookAlikesAndRecordConfusionOnMistake() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+
+        val sharedRad = com.kanjiforge.app.data.reference.model.RadicalLink(60, "彳", "step", 1)
+        val target = KanjiDetail(
+            KanjiSummary(1, "待", "wait", 9, 4, 3, 1), "wait", listOf("タイ"), listOf("まつ"), emptyList(),
+            "matsu", emptyList(), listOf(sharedRad), "", 60, "", emptyList(), emptyList(), emptyList(),
+        )
+        val lookAlike = KanjiDetail(
+            KanjiSummary(2, "持", "hold", 9, 4, 3, 2), "hold", listOf("ジ"), listOf("もつ"), emptyList(),
+            "motsu", emptyList(), listOf(sharedRad), "", 60, "", emptyList(), emptyList(), emptyList(),
+        )
+        val other1 = makeDetail(3, "山", "mountain", "やま")
+        val other2 = makeDetail(4, "川", "river", "かわ")
+        listOf(target, lookAlike, other1, other2).forEach(catalog::addKanji)
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 4] = listOf(target.summary)
+
+        val controller = StudySessionController(
+            mode = SessionMode.QUIZ,
+            spec = SessionSpec.SequenceSet(StudySequenceFamily.JLPT, 4, offset = 0, batchSize = 10),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 3L,
+            scope = this,
+            quizFocus = QuizPrompt.MEANING,
+        )
+        advanceUntilIdle()
+
+        val active = controller.state.value as StudySessionUiState.Active
+        val options = active.card.quiz?.options.orEmpty()
+        assertTrue("Look-alike distractor 'hold' must be included in smart quiz options", "hold" in options)
+
+        controller.selectQuizOption("hold")
+        advanceUntilIdle()
+
+        assertEquals(1, store._confusionPairs.value.size)
+        assertEquals("待", store._confusionPairs.value.first().targetChar)
+        assertEquals("持", store._confusionPairs.value.first().confusedChar)
+    }
+
+    @Test
+    fun skipCurrentCardAdvancesQueueWithoutRecordingReviewOrHidingCard() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        val d1 = makeDetail(1, "日", "day", "にち")
+        val d2 = makeDetail(2, "月", "month", "げつ")
+        catalog.addKanji(d1)
+        catalog.addKanji(d2)
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 5] = listOf(d1.summary, d2.summary)
+
+        val controller = StudySessionController(
+            mode = SessionMode.CARDS,
+            spec = SessionSpec.SequenceSet(StudySequenceFamily.JLPT, 5, offset = 0, batchSize = 10),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 1L,
+            scope = this,
+        )
+        advanceUntilIdle()
+
+        val first = controller.state.value as StudySessionUiState.Active
+        assertEquals("日", first.card.summary.character)
+
+        controller.skipCurrentCard()
+        advanceUntilIdle()
+
+        val second = controller.state.value as StudySessionUiState.Active
+        assertEquals("月", second.card.summary.character)
+        assertTrue(store._reviews.value.isEmpty())
+        assertTrue(store._cardStates.value.isEmpty())
+    }
+
+    @Test
+    fun quizGeneratesSixOptionsAndTracksLiveCorrectAndWrongCountsWithoutDoubleCounting() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        val entries = listOf(
+            makeDetail(1, "大", "large", "だい"),
+            makeDetail(2, "小", "small", "しょう"),
+            makeDetail(3, "上", "above", "じょう"),
+            makeDetail(4, "下", "below", "か"),
+            makeDetail(5, "足", "leg", "あし"),
+            makeDetail(6, "口", "mouth", "くち"),
+            makeDetail(7, "一", "one", "いち"),
+        )
+        entries.forEach(catalog::addKanji)
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 5] = entries.map { it.summary }
+
+        val controller = StudySessionController(
+            mode = SessionMode.QUIZ,
+            spec = SessionSpec.SequenceSet(StudySequenceFamily.JLPT, 5, offset = 0, batchSize = 2),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 42L,
+            scope = this,
+            quizFocus = QuizPrompt.MEANING,
+        )
+        advanceUntilIdle()
+
+        val first = controller.state.value as StudySessionUiState.Active
+        assertEquals(0, first.correctCount)
+        assertEquals(0, first.wrongCount)
+        val firstQuiz = first.card.quiz!!
+        assertEquals(6, firstQuiz.options.size)
+
+        // Answer first question correctly
+        controller.selectQuizOption(firstQuiz.correctAnswer)
+        advanceUntilIdle()
+        val firstAnswered = controller.state.value as StudySessionUiState.Active
+        assertEquals(1, firstAnswered.correctCount)
+        assertEquals(0, firstAnswered.wrongCount)
+
+        // Advance to second question -> no double-counting
+        controller.advanceAfterQuiz()
+        advanceUntilIdle()
+        val second = controller.state.value as StudySessionUiState.Active
+        assertEquals(1, second.correctCount)
+        assertEquals(0, second.wrongCount)
+
+        // Answer second question wrongly
+        val wrongOption = second.card.quiz!!.options.first { it != second.card.quiz!!.correctAnswer }
+        controller.selectQuizOption(wrongOption)
+        advanceUntilIdle()
+        val secondAnswered = controller.state.value as StudySessionUiState.Active
+        assertEquals(1, secondAnswered.correctCount)
+        assertEquals(1, secondAnswered.wrongCount)
+    }
 }

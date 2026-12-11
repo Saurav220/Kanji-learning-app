@@ -322,4 +322,60 @@ class WordQuizControllerTest {
         assertTrue(rq.card.options.size == 4)
         assertTrue("たんご3" in rq.card.options)
     }
+
+    @Test
+    fun wordTypedRecallListeningAndCramModeWorkWithoutTouchingSrs() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+
+        (1L..4L).forEach { id ->
+            catalog.wordsById[id] = makeWord(id, "水$id", "みず$id", "mizu$id", "water $id", jlpt = 5)
+        }
+        store.setSuspended(ReviewType.WORD, "4", true)
+
+        val controller = WordQuizController(
+            level = 5,
+            offset = 0,
+            batchSize = 10,
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 3L,
+            scope = this,
+            source = WordSessionSource.JLPT,
+            studyMode = WordStudyMode.TYPED_READING,
+            cramMode = true,
+        )
+        advanceUntilIdle()
+
+        val active = controller.state.value as WordQuizUiState.Active
+        assertEquals(3, active.total) // word 4 suspended & excluded
+        assertTrue(active.cramMode)
+        assertTrue(active.card.isTyped)
+
+        controller.submitTypedAnswer("mizu1")
+        advanceUntilIdle()
+        val answered = controller.state.value as WordQuizUiState.Active
+        assertTrue(answered.card.wasCorrect)
+        assertTrue("Cram mode must leave reviews empty", store._reviews.value.isEmpty())
+
+        val listeningController = WordQuizController(
+            level = 5,
+            offset = 0,
+            batchSize = 10,
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 5L,
+            scope = this,
+            source = WordSessionSource.JLPT,
+            studyMode = WordStudyMode.QUIZ_LISTENING,
+        )
+        advanceUntilIdle()
+        val listenActive = listeningController.state.value as WordQuizUiState.Active
+        assertTrue(listenActive.card.isListening)
+        assertEquals(4, listenActive.card.options.size)
+        assertTrue(listenActive.card.correctAnswer in listenActive.card.options)
+    }
 }

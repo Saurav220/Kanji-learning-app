@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -34,9 +35,18 @@ import androidx.compose.ui.unit.dp
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlin.math.hypot
 
+val LocalBrushStyle = staticCompositionLocalOf { true }
+
+private data class TaperSegment(
+    val start: Offset,
+    val end: Offset,
+    val widthFactor: Float,
+)
+
 private sealed interface CachedStroke {
     data class Dot(val center: Offset) : CachedStroke
     data class Curve(val path: Path) : CachedStroke
+    data class Brush(val segments: List<TaperSegment>) : CachedStroke
 }
 
 @Composable
@@ -46,6 +56,7 @@ fun KanjiDrawingPad(
     modifier: Modifier = Modifier,
     onDrawingChanged: (Boolean) -> Unit = {},
     drawBackground: Boolean = false,
+    brushStyle: Boolean = LocalBrushStyle.current,
 ) {
     val latestPaths by rememberUpdatedState(paths)
     val latestOnPathsChange by rememberUpdatedState(onPathsChange)
@@ -55,7 +66,7 @@ fun KanjiDrawingPad(
     val liveStrokePath = remember { Path() }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
-    val cachedCompleted = remember(paths, canvasSize) {
+    val cachedCompleted = remember(paths, canvasSize, brushStyle) {
         if (canvasSize.width <= 0 || canvasSize.height <= 0) {
             emptyList()
         } else {
@@ -65,6 +76,8 @@ fun KanjiDrawingPad(
                 if (stroke.size == 1) {
                     val p = stroke.first()
                     CachedStroke.Dot(Offset(p.x * w, p.y * h))
+                } else if (brushStyle) {
+                    CachedStroke.Brush(buildTaperSegments(stroke, w, h))
                 } else {
                     CachedStroke.Curve(
                         Path().apply {
@@ -154,6 +167,18 @@ fun KanjiDrawingPad(
                     when (val stroke = cachedCompleted[i]) {
                         is CachedStroke.Dot -> drawCircle(colors.drawingInk, radius = dotRadius, center = stroke.center)
                         is CachedStroke.Curve -> drawPath(stroke.path, colors.drawingInk, style = strokeStyle)
+                        is CachedStroke.Brush -> {
+                            for (j in stroke.segments.indices) {
+                                val seg = stroke.segments[j]
+                                drawLine(
+                                    color = colors.drawingInk,
+                                    start = seg.start,
+                                    end = seg.end,
+                                    strokeWidth = strokePx * seg.widthFactor,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -205,5 +230,28 @@ private fun populateSmoothPath(
         }
         prevX = currX
         prevY = currY
+    }
+}
+
+private fun buildTaperSegments(
+    normalizedPoints: List<Offset>,
+    width: Float,
+    height: Float,
+): List<TaperSegment> {
+    if (normalizedPoints.size < 2) return emptyList()
+    val maxDist = hypot(width, height).coerceAtLeast(1f)
+    val count = normalizedPoints.lastIndex
+    return (1..count).map { i ->
+        val p0 = normalizedPoints[i - 1]
+        val p1 = normalizedPoints[i]
+        val start = Offset(p0.x * width, p0.y * height)
+        val end = Offset(p1.x * width, p1.y * height)
+        val t = i.toFloat() / count.toFloat()
+        val segNorm = hypot(end.x - start.x, end.y - start.y) / maxDist
+        val entryBoost = if (t < 0.16f) 1.24f - t * 1.1f else 1.0f
+        val exitTaper = if (t > 0.70f) 1.0f - ((t - 0.70f) / 0.30f) * 0.52f else 1.0f
+        val speedSlim = (1.06f - segNorm * 4.5f).coerceIn(0.76f, 1.08f)
+        val factor = (entryBoost * exitTaper * speedSlim).coerceIn(0.42f, 1.30f)
+        TaperSegment(start = start, end = end, widthFactor = factor)
     }
 }

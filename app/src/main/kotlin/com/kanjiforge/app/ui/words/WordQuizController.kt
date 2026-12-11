@@ -8,6 +8,7 @@ import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.ReviewRecord
 import com.kanjiforge.app.domain.ReviewScheduler
 import com.kanjiforge.app.domain.ReviewType
+import com.kanjiforge.app.domain.RomajiConverter
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionRecord
 import com.kanjiforge.app.domain.StudyStore
@@ -24,6 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Clock
+import java.time.Instant
 import java.util.UUID
 import kotlin.random.Random
 
@@ -32,11 +34,17 @@ enum class WordSessionSource { JLPT, DUE_WORDS, COLLECTION }
 enum class WordStudyMode {
     QUIZ_MEANING,
     QUIZ_READING,
+    TYPED_READING,
+    TYPED_MEANING,
+    QUIZ_LISTENING,
     FLASHCARDS;
 
     fun displayLabel(): String = when (this) {
         QUIZ_MEANING -> "Meaning quiz"
         QUIZ_READING -> "Reading quiz"
+        TYPED_READING -> "Type reading"
+        TYPED_MEANING -> "Type meaning"
+        QUIZ_LISTENING -> "Listening quiz"
         FLASHCARDS -> "Flashcards"
     }
 }
@@ -49,6 +57,9 @@ data class WordQuizCardState(
     val spokenReading: String,
     val options: List<String>,
     val correctAnswer: String,
+    val acceptedAnswers: List<String> = listOf(correctAnswer),
+    val isTyped: Boolean = false,
+    val isListening: Boolean = false,
     val meaning: String = word.glosses.firstOrNull(String::isNotBlank) ?: word.translation.trim(),
     val revealed: Boolean = false,
     val ratingPreviews: Map<Rating, String> = emptyMap(),
@@ -69,6 +80,7 @@ sealed interface WordQuizUiState {
         val studyMode: WordStudyMode = WordStudyMode.QUIZ_MEANING,
         val isSubmitting: Boolean = false,
         val canUndo: Boolean = false,
+        val cramMode: Boolean = false,
     ) : WordQuizUiState
 
     data class Empty(
@@ -101,6 +113,7 @@ class WordQuizController(
     private val source: WordSessionSource = WordSessionSource.JLPT,
     private val studyMode: WordStudyMode = WordStudyMode.QUIZ_MEANING,
     private val setId: String? = null,
+    private val cramMode: Boolean = false,
 ) {
     private data class WordUndoSnapshot(
         val index: Int,
@@ -143,6 +156,10 @@ class WordQuizController(
                 val now = clock.millis()
                 val prefs = store.preferences.first()
                 val wordReviews = store.reviews.first().filter { it.type == ReviewType.WORD }
+                val hiddenIds = store.cardStates.first()
+                    .filter { it.type == ReviewType.WORD && (it.suspended || it.isBuried(now)) }
+                    .map { it.id }
+                    .toSet()
                 val selectedQueue: List<WordSummary>
 
                 when (source) {
@@ -153,7 +170,7 @@ class WordQuizController(
                         }
                         distractorPoolWords = allLevelWords
                         selectedQueue = buildQueue(
-                            allWords = allLevelWords,
+                            allWords = allLevelWords.filter { it.id.toString() !in hiddenIds },
                             wordReviews = wordReviews,
                             now = now,
                         )
@@ -161,7 +178,7 @@ class WordQuizController(
                     WordSessionSource.DUE_WORDS -> {
                         val safeBatch = batchSize.coerceIn(1, 50)
                         val due = wordReviews
-                            .filter { it.dueAt <= now }
+                            .filter { it.dueAt <= now && it.id !in hiddenIds }
                             .sortedBy { it.dueAt }
                             .take(safeBatch)
                         val wordIds = due.mapNotNull { it.id.toLongOrNull() }
@@ -234,6 +251,7 @@ class WordQuizController(
                     autoPlayAudio = prefs.autoPlayAudio,
                     studyMode = studyMode,
                     canUndo = false,
+                    cramMode = cramMode,
                 )
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -258,12 +276,14 @@ class WordQuizController(
                 val wordId = current.card.word.id.toString()
                 val previousReview = store.reviews.first()
                     .firstOrNull { it.type == ReviewType.WORD && it.id == wordId }
-                store.recordReview(
-                    type = ReviewType.WORD,
-                    id = wordId,
-                    rating = rating,
-                    now = clock.millis(),
-                )
+                if (!cramMode) {
+                    store.recordReview(
+                        type = ReviewType.WORD,
+                        id = wordId,
+                        rating = rating,
+                        now = clock.millis(),
+                    )
+                }
                 val wasCorrect = rating == Rating.GOOD || rating == Rating.EASY
                 undoStack += WordUndoSnapshot(
                     index = current.index,
@@ -318,6 +338,7 @@ class WordQuizController(
                     studyMode = studyMode,
                     isSubmitting = false,
                     canUndo = undoStack.isNotEmpty(),
+                    cramMode = cramMode,
                 )
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -336,12 +357,14 @@ class WordQuizController(
         scope.launch {
             try {
                 val isCorrect = option != null && option == card.correctAnswer
-                store.recordReview(
-                    type = ReviewType.WORD,
-                    id = card.word.id.toString(),
-                    rating = if (isCorrect) Rating.GOOD else Rating.AGAIN,
-                    now = clock.millis(),
-                )
+                if (!cramMode) {
+                    store.recordReview(
+                        type = ReviewType.WORD,
+                        id = card.word.id.toString(),
+                        rating = if (isCorrect) Rating.GOOD else Rating.AGAIN,
+                        now = clock.millis(),
+                    )
+                }
                 val updatedCard = card.copy(
                     selectedAnswer = option.orEmpty(),
                     didNotKnow = option.isNullOrBlank(),
@@ -351,6 +374,92 @@ class WordQuizController(
                     card = updatedCard,
                     isSubmitting = false,
                 )
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                val latest = _state.value as? WordQuizUiState.Active
+                if (latest != null) _state.value = latest.copy(isSubmitting = false)
+            }
+        }
+    }
+
+    fun submitTypedAnswer(input: String) {
+        val current = _state.value as? WordQuizUiState.Active ?: return
+        val card = current.card
+        if (!card.isTyped || card.selectedAnswer != null || current.isSubmitting) return
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return
+        _state.value = current.copy(isSubmitting = true)
+
+        scope.launch {
+            try {
+                val isCorrect = when (studyMode) {
+                    WordStudyMode.TYPED_READING -> RomajiConverter.matchesReading(trimmed, card.acceptedAnswers)
+                    WordStudyMode.TYPED_MEANING -> RomajiConverter.matchesMeaning(trimmed, card.acceptedAnswers)
+                    else -> trimmed.equals(card.correctAnswer, ignoreCase = true)
+                }
+                if (!cramMode) {
+                    store.recordReview(
+                        type = ReviewType.WORD,
+                        id = card.word.id.toString(),
+                        rating = if (isCorrect) Rating.GOOD else Rating.AGAIN,
+                        now = clock.millis(),
+                    )
+                }
+                val displayInput = if (studyMode == WordStudyMode.TYPED_READING && RomajiConverter.isAsciiRomaji(trimmed)) {
+                    "$trimmed (${RomajiConverter.toHiragana(trimmed)})"
+                } else {
+                    trimmed
+                }
+                val updatedCard = card.copy(
+                    selectedAnswer = displayInput,
+                    didNotKnow = false,
+                    wasCorrect = isCorrect,
+                )
+                _state.value = current.copy(
+                    card = updatedCard,
+                    isSubmitting = false,
+                )
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                val latest = _state.value as? WordQuizUiState.Active
+                if (latest != null) _state.value = latest.copy(isSubmitting = false)
+            }
+        }
+    }
+
+    fun buryCurrentCard() {
+        val current = _state.value as? WordQuizUiState.Active ?: return
+        if (current.isSubmitting) return
+        _state.value = current.copy(isSubmitting = true)
+        scope.launch {
+            try {
+                val now = clock.millis()
+                val zone = clock.zone
+                val tomorrowStart = Instant.ofEpochMilli(now)
+                    .atZone(zone)
+                    .toLocalDate()
+                    .plusDays(1)
+                    .atStartOfDay(zone)
+                    .toInstant()
+                    .toEpochMilli()
+                store.buryUntil(ReviewType.WORD, current.card.word.id.toString(), tomorrowStart, now)
+                advanceToNextOrComplete(prefs = store.preferences.first())
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                val latest = _state.value as? WordQuizUiState.Active
+                if (latest != null) _state.value = latest.copy(isSubmitting = false)
+            }
+        }
+    }
+
+    fun suspendCurrentCard() {
+        val current = _state.value as? WordQuizUiState.Active ?: return
+        if (current.isSubmitting) return
+        _state.value = current.copy(isSubmitting = true)
+        scope.launch {
+            try {
+                store.setSuspended(ReviewType.WORD, current.card.word.id.toString(), true, clock.millis())
+                advanceToNextOrComplete(prefs = store.preferences.first())
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 val latest = _state.value as? WordQuizUiState.Active
@@ -438,6 +547,7 @@ class WordQuizController(
                 studyMode = studyMode,
                 isSubmitting = false,
                 canUndo = studyMode == WordStudyMode.FLASHCARDS && undoStack.isNotEmpty(),
+                cramMode = cramMode,
             )
         }
     }
@@ -523,43 +633,73 @@ class WordQuizController(
         val spoken = readings.firstOrNull() ?: promptForm
         val romajiText = word.romaji.filter(String::isNotBlank).distinct().joinToString(" · ")
         val meaning = meaningOf(word)
-        val previews = scheduler.previewIntervals(
-            previous = reviewsById[word.id.toString()],
-            now = now,
-            desiredRetention = desiredRetention.coerceIn(0.70, 0.99),
-        ).mapValues { (_, days) -> formatCompactInterval(days) }
+        val previews = if (cramMode) {
+            emptyMap()
+        } else {
+            scheduler.previewIntervals(
+                previous = reviewsById[word.id.toString()],
+                now = now,
+                desiredRetention = desiredRetention.coerceIn(0.70, 0.99),
+            ).mapValues { (_, days) -> formatCompactInterval(days) }
+        }
         val userNote = store.observeNote(ReviewType.WORD, word.id.toString()).first().orEmpty()
 
         val random = Random(randomSeed + index * 31L)
+        val isTyped = studyMode == WordStudyMode.TYPED_READING || studyMode == WordStudyMode.TYPED_MEANING
+        val isListening = studyMode == WordStudyMode.QUIZ_LISTENING
         val (correctAnswer, options) = when (studyMode) {
-            WordStudyMode.QUIZ_MEANING -> {
-                val distractors = distractorPoolWords.asSequence()
-                    .filter { candidate ->
-                        candidate.id != word.id &&
-                            promptFormOf(candidate) != promptForm &&
-                            meaningOf(candidate) != meaning
-                    }
-                    .map(::meaningOf)
-                    .filter(String::isNotBlank)
-                    .distinct()
-                    .toList()
-                    .shuffled(random)
-                    .take(3)
-                meaning to (distractors + meaning).distinct().shuffled(random)
+            WordStudyMode.QUIZ_MEANING, WordStudyMode.TYPED_MEANING -> {
+                val distractors = if (isTyped) emptyList() else {
+                    distractorPoolWords.asSequence()
+                        .filter { candidate ->
+                            candidate.id != word.id &&
+                                promptFormOf(candidate) != promptForm &&
+                                meaningOf(candidate) != meaning
+                        }
+                        .map(::meaningOf)
+                        .filter(String::isNotBlank)
+                        .distinct()
+                        .toList()
+                        .shuffled(random)
+                        .take(3)
+                }
+                meaning to if (isTyped) emptyList() else (distractors + meaning).distinct().shuffled(random)
             }
-            WordStudyMode.QUIZ_READING -> {
+            WordStudyMode.QUIZ_READING, WordStudyMode.TYPED_READING -> {
                 val targetReading = readings.firstOrNull() ?: promptForm
+                val distractors = if (isTyped) emptyList() else {
+                    distractorPoolWords.asSequence()
+                        .filter { candidate -> candidate.id != word.id }
+                        .mapNotNull { candidate -> candidate.readings.firstOrNull(String::isNotBlank) }
+                        .filter { it != targetReading }
+                        .distinct()
+                        .toList()
+                        .shuffled(random)
+                        .take(3)
+                }
+                targetReading to if (isTyped) emptyList() else (distractors + targetReading).distinct().shuffled(random)
+            }
+            WordStudyMode.QUIZ_LISTENING -> {
+                val answer = "$promptForm · $meaning"
                 val distractors = distractorPoolWords.asSequence()
                     .filter { candidate -> candidate.id != word.id }
-                    .mapNotNull { candidate -> candidate.readings.firstOrNull(String::isNotBlank) }
-                    .filter { it != targetReading }
+                    .map { candidate -> "${promptFormOf(candidate)} · ${meaningOf(candidate)}" }
+                    .filter { it != answer }
                     .distinct()
                     .toList()
                     .shuffled(random)
                     .take(3)
-                targetReading to (distractors + targetReading).distinct().shuffled(random)
+                answer to (distractors + answer).distinct().shuffled(random)
             }
             WordStudyMode.FLASHCARDS -> meaning to emptyList()
+        }
+        val acceptedAnswers = when (studyMode) {
+            WordStudyMode.TYPED_READING -> readings.ifEmpty { listOf(correctAnswer) }
+            WordStudyMode.TYPED_MEANING -> (word.glosses + listOfNotNull(word.translation.takeIf(String::isNotBlank)))
+                .filter(String::isNotBlank)
+                .distinct()
+                .ifEmpty { listOf(correctAnswer) }
+            else -> listOf(correctAnswer)
         }
 
         return WordQuizCardState(
@@ -570,6 +710,9 @@ class WordQuizController(
             spokenReading = spoken,
             options = options,
             correctAnswer = correctAnswer,
+            acceptedAnswers = acceptedAnswers,
+            isTyped = isTyped,
+            isListening = isListening,
             meaning = meaning,
             revealed = false,
             ratingPreviews = previews,
@@ -604,6 +747,7 @@ class WordQuizViewModel(
     source: WordSessionSource = WordSessionSource.JLPT,
     studyMode: WordStudyMode = WordStudyMode.QUIZ_MEANING,
     setId: String? = null,
+    cramMode: Boolean = false,
 ) : ViewModel() {
     private val controller = WordQuizController(
         level = level,
@@ -617,6 +761,7 @@ class WordQuizViewModel(
         source = source,
         studyMode = studyMode,
         setId = setId,
+        cramMode = cramMode,
     )
 
     val uiState: StateFlow<WordQuizUiState> = controller.state
@@ -628,7 +773,10 @@ class WordQuizViewModel(
     fun rate(rating: Rating) = controller.rate(rating)
     fun undoLastRating() = controller.undoLastRating()
     fun selectOption(option: String?) = controller.selectOption(option)
+    fun submitTypedAnswer(input: String) = controller.submitTypedAnswer(input)
     fun advance() = controller.advance()
+    fun buryCurrentCard() = controller.buryCurrentCard()
+    fun suspendCurrentCard() = controller.suspendCurrentCard()
     fun requestExit() = controller.finishAndExit { _exitCompleted.value = true }
     fun onExitHandled() {
         _exitCompleted.value = false

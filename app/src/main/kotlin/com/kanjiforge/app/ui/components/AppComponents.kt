@@ -709,6 +709,7 @@ fun PersonalNoteCard(
     placeholder: String,
     onSaveNote: (String) -> Unit,
     modifier: Modifier = Modifier,
+    scaffoldText: String? = null,
 ) {
     val haptics = rememberKanjiHaptics()
     var editing by remember(note) { mutableStateOf(false) }
@@ -736,6 +737,18 @@ fun PersonalNoteCard(
                 },
             )
             if (editing) {
+                if (!scaffoldText.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            draft = if (draft.isBlank()) scaffoldText else "$draft\n$scaffoldText"
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.heightIn(min = 38.dp),
+                    ) {
+                        Text("Insert component breakdown", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
@@ -786,11 +799,26 @@ fun PersonalNoteCard(
                     }
                 }
             } else if (note.isBlank()) {
-                Text(
-                    "Save a mnemonic, nuance, or personal reminder.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Save a mnemonic, nuance, or personal reminder.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!scaffoldText.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics(KanjiHaptic.TAP)
+                                draft = scaffoldText
+                                editing = true
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Text("Scaffold from components")
+                        }
+                    }
+                }
             } else {
                 Text(
                     note,

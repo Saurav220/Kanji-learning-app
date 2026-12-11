@@ -73,6 +73,9 @@ fun QuizPrompt.displayLabel(): String = when (this) {
     QuizPrompt.WORD -> "Vocabulary"
     QuizPrompt.SENTENCE -> "Sentences"
     QuizPrompt.MIXED -> "Mixed questions"
+    QuizPrompt.TYPED_READING -> "Type reading"
+    QuizPrompt.TYPED_MEANING -> "Type meaning"
+    QuizPrompt.LISTENING -> "Listening"
 }
 
 fun QuizPrompt.description(): String = when (this) {
@@ -81,6 +84,9 @@ fun QuizPrompt.description(): String = when (this) {
     QuizPrompt.WORD -> "Pick a vocabulary word using each kanji"
     QuizPrompt.SENTENCE -> "Pick a sentence using each kanji"
     QuizPrompt.MIXED -> "Rotate through meanings, readings, words, and sentences"
+    QuizPrompt.TYPED_READING -> "Type the reading in romaji or kana for active recall"
+    QuizPrompt.TYPED_MEANING -> "Type the English meaning for active recall"
+    QuizPrompt.LISTENING -> "Listen to spoken Japanese and match the kanji"
 }
 
 fun Rating.displayLabel(): String = when (this) {

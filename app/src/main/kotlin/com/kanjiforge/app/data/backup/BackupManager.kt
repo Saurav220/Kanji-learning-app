@@ -39,6 +39,7 @@ class BackupManager(
         val sessions: List<SessionDto> = emptyList(),
         val preferences: PreferencesDto = PreferencesDto(),
         val notes: Map<String, String> = emptyMap(),
+        val suspended: List<String> = emptyList(),
     )
 
     @Serializable
@@ -89,6 +90,10 @@ class BackupManager(
         val reminderHour: Int = 20,
         val reminderMinute: Int = 0,
         val guidedStrokeCheck: Boolean = true,
+        val showFurigana: Boolean = true,
+        val speechRate: Float = 1.0f,
+        val brushStyle: Boolean = true,
+        val smartDistractors: Boolean = true,
     )
 
     private val prettyJson = Json {
@@ -148,8 +153,13 @@ class BackupManager(
                 reminderHour = snapshot.preferences.reminderHour,
                 reminderMinute = snapshot.preferences.reminderMinute,
                 guidedStrokeCheck = snapshot.preferences.guidedStrokeCheck,
+                showFurigana = snapshot.preferences.showFurigana,
+                speechRate = snapshot.preferences.speechRate,
+                brushStyle = snapshot.preferences.brushStyle,
+                smartDistractors = snapshot.preferences.smartDistractors,
             ),
             notes = snapshot.notes,
+            suspended = snapshot.suspended,
         )
         prettyJson.encodeToString(dto).toByteArray(Charsets.UTF_8)
     }
@@ -254,6 +264,10 @@ class BackupManager(
         require(retention.isFinite() && retention in 0.70..0.99) {
             "The target retention preference is invalid."
         }
+        val speechRate = dto.preferences.speechRate
+        require(speechRate.isFinite() && speechRate in 0.5f..1.5f) {
+            "The speech rate preference is invalid."
+        }
         require(dto.preferences.reminderHour in 0..23 && dto.preferences.reminderMinute in 0..59) {
             "The reminder time preference is invalid."
         }
@@ -272,6 +286,10 @@ class BackupManager(
             reminderHour = dto.preferences.reminderHour,
             reminderMinute = dto.preferences.reminderMinute,
             guidedStrokeCheck = dto.preferences.guidedStrokeCheck,
+            showFurigana = dto.preferences.showFurigana,
+            speechRate = speechRate,
+            brushStyle = dto.preferences.brushStyle,
+            smartDistractors = dto.preferences.smartDistractors,
         )
         val notes = linkedMapOf<String, String>()
         dto.notes.forEach { (key, text) ->
@@ -282,7 +300,16 @@ class BackupManager(
                 notes["${type.name.lowercase()}:${parts[1]}"] = trimmedText
             }
         }
-        return BackupPayload(favorites, favoriteWords, sets, reviews, sessions, preferences, notes)
+        val suspended = dto.suspended.mapNotNull { key ->
+            val parts = key.split(":", limit = 2)
+            if (parts.size == 2 && parts[1].isNotBlank()) {
+                val type = enumValue<ReviewType>(parts[0])
+                "${type.name.lowercase()}:${parts[1]}"
+            } else {
+                null
+            }
+        }.distinct()
+        return BackupPayload(favorites, favoriteWords, sets, reviews, sessions, preferences, notes, suspended)
     }
 
     private fun readBounded(input: InputStream, maxBytes: Int): ByteArray {

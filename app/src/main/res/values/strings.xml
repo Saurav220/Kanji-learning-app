@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_daily_short">Daily review</string>
+    <string name="shortcut_daily_long">Start daily kanji review</string>
+    <string name="shortcut_search_short">Kanji search</string>
+    <string name="shortcut_search_long">Search &amp; draw kanji</string>
+    <string name="shortcut_words_short">Due words</string>
+    <string name="shortcut_words_long">Review due vocabulary words</string>
+    <string name="shortcut_analyzer_short">Text analyzer</string>
+    <string name="shortcut_analyzer_long">Analyze Japanese passage</string>
+    <string name="process_text_analyze">Analyze in KanjiForge</string>
+</resources>

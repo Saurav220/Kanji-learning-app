@@ -1,5 +1,6 @@
 package com.kanjiforge.app.ui.words
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Quiz
@@ -25,6 +27,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,12 +69,13 @@ class WordSetsViewModel(
 @Composable
 fun WordSetsScreen(
     viewModel: WordSetsViewModel,
-    onQuizNextTen: (level: Int, mode: WordStudyMode) -> Unit,
-    onStartSet: (level: Int, offset: Int, batchSize: Int, mode: WordStudyMode) -> Unit,
+    onQuizNextTen: (level: Int, mode: WordStudyMode, cramMode: Boolean) -> Unit,
+    onStartSet: (level: Int, offset: Int, batchSize: Int, mode: WordStudyMode, cramMode: Boolean) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberKanjiHaptics()
     var selectedMode by remember { mutableStateOf(WordStudyMode.QUIZ_MEANING) }
+    var cramMode by remember { mutableStateOf(false) }
     val chipColors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -123,7 +127,7 @@ fun WordSetsScreen(
                                     )
                                 }
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     WordStudyMode.entries.forEach { mode ->
@@ -138,11 +142,29 @@ fun WordSetsScreen(
                                         )
                                     }
                                 }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        "Cram mode (keep SRS intervals unchanged)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Switch(
+                                        checked = cramMode,
+                                        onCheckedChange = {
+                                            haptics(KanjiHaptic.TICK)
+                                            cramMode = it
+                                        },
+                                    )
+                                }
                                 Button(
                                     enabled = current.totalWords > 0,
                                     onClick = {
                                         haptics(KanjiHaptic.TAP)
-                                        onQuizNextTen(current.level, selectedMode)
+                                        onQuizNextTen(current.level, selectedMode, cramMode)
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -179,7 +201,7 @@ fun WordSetsScreen(
                                     WordDeckSetRow(
                                         setSummary = setSummary,
                                         modifier = Modifier.weight(1f),
-                                        onQuiz = { onStartSet(current.level, setSummary.offset, setSummary.batchSize, selectedMode) },
+                                        onQuiz = { onStartSet(current.level, setSummary.offset, setSummary.batchSize, selectedMode, cramMode) },
                                     )
                                 }
                                 if (row.size < columns) {

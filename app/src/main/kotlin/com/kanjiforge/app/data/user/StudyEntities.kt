@@ -50,3 +50,20 @@ data class UserNoteEntity(
     val text: String,
     val updatedAt: Long,
 )
+
+@Entity(tableName = "card_states", primaryKeys = ["type", "itemId"])
+data class CardStateEntity(
+    val type: String,
+    val itemId: String,
+    val suspended: Boolean = false,
+    val buriedUntil: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+@Entity(tableName = "confusion_pairs", primaryKeys = ["targetChar", "confusedChar"])
+data class ConfusionPairEntity(
+    val targetChar: String,
+    val confusedChar: String,
+    val count: Int = 1,
+    val lastConfusedAt: Long = 0L,
+)

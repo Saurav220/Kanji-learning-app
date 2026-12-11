@@ -1,5 +1,6 @@
 package com.kanjiforge.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -19,12 +20,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kanjiforge.app.domain.ThemeMode
 import com.kanjiforge.app.ui.navigation.AppViewModel
+import com.kanjiforge.app.ui.navigation.ExternalLaunchRequest
 import com.kanjiforge.app.ui.navigation.KanjiForgeApp
+import com.kanjiforge.app.ui.navigation.LaunchTargets
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val pendingLaunch = MutableStateFlow<ExternalLaunchRequest?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -38,6 +45,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appViewModel: AppViewModel = viewModel(factory = appViewModelFactory)
             val appUiState by appViewModel.uiState.collectAsStateWithLifecycle()
+            val launchRequest by pendingLaunch.collectAsStateWithLifecycle()
             val themeMode = appUiState.preferences.effectiveThemeMode
             val systemDark = isSystemInDarkTheme()
             val isDark = when (themeMode) {
@@ -58,6 +66,8 @@ class MainActivity : ComponentActivity() {
                     KanjiForgeApp(
                         container = container,
                         uiState = appUiState,
+                        pendingLaunch = launchRequest,
+                        onLaunchHandled = { pendingLaunch.value = null },
                         onRetryBootstrap = appViewModel::retryBootstrap,
                         onRequestQuizFocus = appViewModel::requestQuizFocus,
                         onDismissQuizFocus = appViewModel::dismissQuizFocusPicker,
@@ -65,6 +75,34 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val request = when (intent.action) {
+            LaunchTargets.ACTION_DAILY_REVIEW -> ExternalLaunchRequest.DailyReview
+            LaunchTargets.ACTION_KANJI_SEARCH -> ExternalLaunchRequest.KanjiSearch
+            LaunchTargets.ACTION_DUE_WORDS -> ExternalLaunchRequest.DueWords
+            LaunchTargets.ACTION_TEXT_ANALYZER -> ExternalLaunchRequest.TextAnalyzer("")
+            Intent.ACTION_SEND -> {
+                val shared = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                if (shared.isNotBlank()) ExternalLaunchRequest.TextAnalyzer(shared) else null
+            }
+            Intent.ACTION_PROCESS_TEXT -> {
+                val selected = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+                if (selected.isNotBlank()) ExternalLaunchRequest.TextAnalyzer(selected) else null
+            }
+            else -> null
+        }
+        if (request != null) {
+            pendingLaunch.value = request
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.kanjiforge.app.data.reference
 
+import com.kanjiforge.app.data.reference.model.ComponentKanjiCandidate
 import com.kanjiforge.app.data.reference.model.KanaSummary
 import com.kanjiforge.app.data.reference.model.KanjiDetail
 import com.kanjiforge.app.data.reference.model.KanjiFilter
@@ -9,11 +10,13 @@ import com.kanjiforge.app.data.reference.model.OutlierSummary
 import com.kanjiforge.app.data.reference.model.PagedResult
 import com.kanjiforge.app.data.reference.model.QuizCandidateInfo
 import com.kanjiforge.app.data.reference.model.RadicalSummary
+import com.kanjiforge.app.data.reference.model.SentenceSummary
 import com.kanjiforge.app.data.reference.model.SequenceKanjiRef
 import com.kanjiforge.app.data.reference.model.StudyDeckLevel
 import com.kanjiforge.app.data.reference.model.StudySequenceFamily
 import com.kanjiforge.app.data.reference.model.WordFilter
 import com.kanjiforge.app.data.reference.model.WordSummary
+import com.kanjiforge.app.domain.KanjiStrokeCandidate
 import com.kanjiforge.app.domain.Rating
 
 interface ReferenceCatalog : AutoCloseable {
@@ -63,4 +66,20 @@ interface ReferenceCatalog : AutoCloseable {
     suspend fun listAllRadicals(): List<RadicalSummary>
     suspend fun searchOutlier(query: String, offset: Int = 0, limit: Int = 50): PagedResult<OutlierSummary>
     suspend fun listAllOutlierCharacters(): List<OutlierCharacterSummary>
+
+    suspend fun listKanjiStrokeCandidates(
+        minStrokes: Int,
+        maxStrokes: Int,
+        limit: Int = 600,
+    ): List<KanjiStrokeCandidate>
+
+    suspend fun findSimilarKanji(detail: KanjiDetail, limit: Int = 8): List<KanjiSummary>
+
+    suspend fun findOutlierForKanji(character: String, limit: Int = 4): List<OutlierSummary>
+
+    suspend fun findComponentRelatives(detail: KanjiDetail, limit: Int = 40): List<ComponentKanjiCandidate>
+
+    suspend fun listCandidateSentencesForKanji(kanjiCodes: Collection<Int>, limit: Int = 80): List<SentenceSummary>
+
+    suspend fun countTotalKanji(): Int
 }

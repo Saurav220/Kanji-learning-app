@@ -1,6 +1,7 @@
 package com.kanjiforge.app
 
 import com.kanjiforge.app.data.reference.ReferenceCatalog
+import com.kanjiforge.app.data.reference.model.ComponentKanjiCandidate
 import com.kanjiforge.app.data.reference.model.KanaSummary
 import com.kanjiforge.app.data.reference.model.KanjiDetail
 import com.kanjiforge.app.data.reference.model.KanjiFilter
@@ -10,17 +11,22 @@ import com.kanjiforge.app.data.reference.model.OutlierSummary
 import com.kanjiforge.app.data.reference.model.PagedResult
 import com.kanjiforge.app.data.reference.model.QuizCandidateInfo
 import com.kanjiforge.app.data.reference.model.RadicalSummary
+import com.kanjiforge.app.data.reference.model.SentenceSummary
 import com.kanjiforge.app.data.reference.model.SequenceKanjiRef
 import com.kanjiforge.app.data.reference.model.StudyDeckLevel
 import com.kanjiforge.app.data.reference.model.StudySequenceFamily
 import com.kanjiforge.app.data.reference.model.WordFilter
 import com.kanjiforge.app.data.reference.model.WordSummary
 import com.kanjiforge.app.domain.BackupPayload
+import com.kanjiforge.app.domain.CardState
+import com.kanjiforge.app.domain.ConfusionPair
 import com.kanjiforge.app.domain.FavoriteRecord
+import com.kanjiforge.app.domain.KanjiStrokeCandidate
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.ReviewRecord
 import com.kanjiforge.app.domain.ReviewScheduler
 import com.kanjiforge.app.domain.ReviewType
+import com.kanjiforge.app.domain.RomajiConverter
 import com.kanjiforge.app.domain.SessionRecord
 import com.kanjiforge.app.domain.StudyPreferences
 import com.kanjiforge.app.domain.StudySet
@@ -111,13 +117,21 @@ class FakeReferenceCatalog : ReferenceCatalog {
         val filtered = kanjiList.filter { item ->
             val q = query.trim()
             val detail = detailsByChar[item.character]
-            val matchesQuery = q.isEmpty() || item.character.contains(q) || item.meaning.contains(q, true)
+            val hiraQ = if (RomajiConverter.isAsciiRomaji(q)) RomajiConverter.toHiragana(q) else q
+            val matchesQuery = q.isEmpty() ||
+                item.character.contains(q) ||
+                item.meaning.contains(q, true) ||
+                detail?.romanizedReading?.contains(q, true) == true ||
+                detail?.kun?.any { it.contains(hiraQ) } == true ||
+                detail?.on?.any { it.contains(hiraQ) || it.contains(RomajiConverter.toKatakana(q)) } == true
             val matchesJlpt = filters.jlpt == null || item.jlpt == filters.jlpt
             val matchesGrade = filters.grade == null || item.grade == filters.grade
             val matchesStroke = filters.strokeCount == null || item.strokeCount == filters.strokeCount
-            val matchesRadical = filters.radical == null ||
-                detail?.classicalRadical == filters.radical ||
-                detail?.radicals?.any { it.code == filters.radical } == true
+            val requiredRadicals = filters.effectiveRadicals
+            val matchesRadical = requiredRadicals.isEmpty() || requiredRadicals.all { radCode ->
+                detail?.classicalRadical == radCode ||
+                    detail?.radicals?.any { it.code == radCode } == true
+            }
             val matchesSaved = !filters.savedOnly || item.code in savedCodes
             val matchesDue = !filters.dueOnly || item.code in dueCodes
             matchesQuery && matchesJlpt && matchesGrade && matchesStroke && matchesRadical && matchesSaved && matchesDue
@@ -222,6 +236,73 @@ class FakeReferenceCatalog : ReferenceCatalog {
 
     override suspend fun listAllOutlierCharacters(): List<OutlierCharacterSummary> = outlierCharacters
 
+    override suspend fun listKanjiStrokeCandidates(
+        minStrokes: Int,
+        maxStrokes: Int,
+        limit: Int,
+    ): List<KanjiStrokeCandidate> = detailsByChar.values
+        .filter { detail ->
+            val count = detail.summary.strokeCount ?: detail.strokePaths.size
+            detail.strokePaths.isNotEmpty() && count in minStrokes..maxStrokes
+        }
+        .take(limit)
+        .map { KanjiStrokeCandidate(summary = it.summary, strokePaths = it.strokePaths) }
+
+    override suspend fun findSimilarKanji(detail: KanjiDetail, limit: Int): List<KanjiSummary> {
+        val codes = (detail.radicals.map { it.code } + listOfNotNull(detail.classicalRadical)).toSet()
+        if (codes.isEmpty()) return emptyList()
+        val targetStrokes = detail.summary.strokeCount ?: 0
+        return detailsByChar.values
+            .filter { candidate ->
+                candidate.summary.code != detail.summary.code &&
+                    (candidate.classicalRadical in codes || candidate.radicals.any { it.code in codes }) &&
+                    (targetStrokes == 0 || kotlin.math.abs((candidate.summary.strokeCount ?: targetStrokes) - targetStrokes) <= 2)
+            }
+            .map { it.summary }
+            .take(limit)
+    }
+
+    override suspend fun findOutlierForKanji(character: String, limit: Int): List<OutlierSummary> =
+        outlierArticles.filter {
+            it.name.contains(character) || it.ancientForm.contains(character) || it.text.contains(character)
+        }.take(limit)
+
+    override suspend fun findComponentRelatives(detail: KanjiDetail, limit: Int): List<ComponentKanjiCandidate> {
+        val codes = (listOf(detail.summary.code) + detail.radicals.map { it.code } + listOfNotNull(detail.classicalRadical)).toSet()
+        return detailsByChar.values
+            .filter { candidate ->
+                if (candidate.summary.code == detail.summary.code) return@filter false
+                val candidateRadCodes = (candidate.radicals.map { it.code } + listOfNotNull(candidate.classicalRadical)).toSet()
+                candidate.decomposition.contains(detail.summary.character) || candidateRadCodes.any { it in codes }
+            }
+            .take(limit)
+            .map { candidate ->
+                ComponentKanjiCandidate(
+                    summary = candidate.summary,
+                    onReadings = candidate.on,
+                    radicalCodes = (candidate.radicals.map { it.code } + listOfNotNull(candidate.classicalRadical)).toSet(),
+                    decomposition = candidate.decomposition,
+                )
+            }
+    }
+
+    override suspend fun listCandidateSentencesForKanji(
+        kanjiCodes: Collection<Int>,
+        limit: Int,
+    ): List<SentenceSummary> {
+        val codeSet = kanjiCodes.toSet()
+        val matching = if (codeSet.isEmpty()) {
+            detailsByChar.values.flatMap { it.sentences }
+        } else {
+            detailsByChar.values
+                .filter { it.summary.code in codeSet }
+                .flatMap { it.sentences }
+        }
+        return matching.distinctBy { it.id }.take(limit)
+    }
+
+    override suspend fun countTotalKanji(): Int = kanjiList.size
+
     override fun close() {
         closed = true
     }
@@ -236,6 +317,8 @@ class FakeStudyStore(
     val _reviews = MutableStateFlow<List<ReviewRecord>>(emptyList())
     val _sessions = MutableStateFlow<List<SessionRecord>>(emptyList())
     val _notes = MutableStateFlow<List<UserNote>>(emptyList())
+    val _cardStates = MutableStateFlow<List<CardState>>(emptyList())
+    val _confusionPairs = MutableStateFlow<List<ConfusionPair>>(emptyList())
     private val _setDefinitions = MutableStateFlow<List<Pair<String, Pair<String, Long>>>>(emptyList())
     private val _setItems = MutableStateFlow<List<StudySetMember>>(emptyList())
 
@@ -244,6 +327,8 @@ class FakeStudyStore(
     override val reviews: Flow<List<ReviewRecord>> = _reviews
     override val sessions: Flow<List<SessionRecord>> = _sessions
     override val notes: Flow<List<UserNote>> = _notes
+    override val cardStates: Flow<List<CardState>> = _cardStates
+    override val confusionPairs: Flow<List<ConfusionPair>> = _confusionPairs
     override val sets: Flow<List<StudySetSummary>> =
         combine(_setDefinitions, _setItems) { defs, items ->
             val bySet = items.groupBy { it.setId }
@@ -268,6 +353,9 @@ class FakeStudyStore(
     override fun observeNote(type: ReviewType, id: String): Flow<String?> =
         _notes.map { list -> list.firstOrNull { it.type == type && it.id == id }?.text }
 
+    override fun observeCardState(type: ReviewType, id: String): Flow<CardState?> =
+        _cardStates.map { list -> list.firstOrNull { it.type == type && it.id == id } }
+
     override suspend fun getSetItems(setId: String): List<StudySetMember> =
         _setItems.value.filter { it.setId == setId }.sortedBy { it.position }
 
@@ -283,6 +371,70 @@ class FakeStudyStore(
     override suspend fun restoreReview(type: ReviewType, id: String, record: ReviewRecord?) {
         val filtered = _reviews.value.filterNot { it.type == type && it.id == id }
         _reviews.value = if (record == null) filtered else filtered + record.copy(type = type, id = id)
+    }
+
+    override suspend fun resetReview(type: ReviewType, id: String) {
+        _reviews.value = _reviews.value.filterNot { it.type == type && it.id == id }
+    }
+
+    override suspend fun setSuspended(type: ReviewType, id: String, suspended: Boolean, now: Long?) {
+        val ts = now ?: clock.millis()
+        val existing = _cardStates.value.firstOrNull { it.type == type && it.id == id }
+        val buriedUntil = existing?.buriedUntil ?: 0L
+        val filtered = _cardStates.value.filterNot { it.type == type && it.id == id }
+        _cardStates.value = if (!suspended && buriedUntil <= ts) {
+            filtered
+        } else {
+            filtered + CardState(type, id, suspended = suspended, buriedUntil = buriedUntil, updatedAt = ts)
+        }
+    }
+
+    override suspend fun buryUntil(type: ReviewType, id: String, untilEpochMs: Long, now: Long?) {
+        val ts = now ?: clock.millis()
+        val existing = _cardStates.value.firstOrNull { it.type == type && it.id == id }
+        val suspended = existing?.suspended ?: false
+        val filtered = _cardStates.value.filterNot { it.type == type && it.id == id }
+        _cardStates.value = if (!suspended && untilEpochMs <= ts) {
+            filtered
+        } else {
+            filtered + CardState(type, id, suspended = suspended, buriedUntil = untilEpochMs, updatedAt = ts)
+        }
+    }
+
+    override suspend fun recordConfusion(targetChar: String, confusedChar: String, now: Long?) {
+        val target = targetChar.trim()
+        val confused = confusedChar.trim()
+        if (target.isEmpty() || confused.isEmpty() || target == confused) return
+        val ts = now ?: clock.millis()
+        val existing = _confusionPairs.value.firstOrNull { it.targetChar == target && it.confusedChar == confused }
+        val updated = ConfusionPair(
+            targetChar = target,
+            confusedChar = confused,
+            count = (existing?.count ?: 0) + 1,
+            lastConfusedAt = ts,
+        )
+        _confusionPairs.value = (listOf(updated) + _confusionPairs.value.filterNot {
+            it.targetChar == target && it.confusedChar == confused
+        }).sortedWith(compareByDescending<ConfusionPair> { it.count }.thenByDescending { it.lastConfusedAt })
+    }
+
+    override suspend fun clearConfusions() {
+        _confusionPairs.value = emptyList()
+    }
+
+    override suspend fun setVacationMode(enabled: Boolean, now: Long?) {
+        val ts = now ?: clock.millis()
+        val current = _preferences.value
+        if (enabled == current.vacationMode) return
+        if (enabled) {
+            _preferences.value = current.copy(vacationMode = true, vacationStartedAt = ts)
+        } else {
+            val deltaMs = if (current.vacationStartedAt > 0L) (ts - current.vacationStartedAt).coerceAtLeast(0L) else 0L
+            if (deltaMs > 0L) {
+                _reviews.value = _reviews.value.map { it.copy(dueAt = it.dueAt + deltaMs) }
+            }
+            _preferences.value = current.copy(vacationMode = false, vacationStartedAt = 0L)
+        }
     }
 
     override suspend fun saveNote(type: ReviewType, id: String, text: String, now: Long?) {
@@ -371,6 +523,7 @@ class FakeStudyStore(
         sessions = _sessions.value,
         preferences = _preferences.value,
         notes = _notes.value.filter { it.text.isNotBlank() }.associate { "${it.type.name.lowercase()}:${it.id}" to it.text },
+        suspended = _cardStates.value.filter { it.suspended }.map { "${it.type.name.lowercase()}:${it.id}" }.distinct(),
     )
 
     override suspend fun mergeSnapshot(value: BackupPayload) {
@@ -401,6 +554,13 @@ class FakeStudyStore(
             if (parts.size == 2 && parts[1].isNotBlank() && text.isNotBlank()) {
                 val type = if (parts[0].equals("word", ignoreCase = true)) ReviewType.WORD else ReviewType.KANJI
                 saveNote(type, parts[1], text, now)
+            }
+        }
+        value.suspended.forEach { key ->
+            val parts = key.split(":", limit = 2)
+            if (parts.size == 2 && parts[1].isNotBlank()) {
+                val type = if (parts[0].equals("word", ignoreCase = true)) ReviewType.WORD else ReviewType.KANJI
+                setSuspended(type, parts[1], true, now)
             }
         }
         _sessions.value = (_sessions.value + value.sessions).distinctBy { it.id }.sortedByDescending { it.finishedAt }.take(200)

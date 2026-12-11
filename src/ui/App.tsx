@@ -11,14 +11,17 @@ import {
   type RuntimeOutlier, type RuntimeWord,
 } from '../data/reference';
 import {
-  dueKanji, loadStudyState, persistStudyState, recordReview, todayNewKanji,
-  type Rating, type ReviewRecord, type SessionRecord, type StudySet, type StudyState,
+  computeProgressStats, dueKanji, dueWords, extractKanjiCharacters, isSuspended,
+  loadStudyState, persistStudyState, recordReview, resetReview, saveNote, todayNewKanji,
+  toggleSuspended, type Rating, type ReviewRecord, type SessionRecord, type StudySet,
+  type StudyState,
 } from '../core/state';
 import { formatCompactInterval, previewIntervals } from '../core/fsrs';
+import { matchesMeaning, matchesReading, toHiragana } from '../core/romaji';
 
 type Screen = 'home' | 'kanji' | 'words' | 'study' | 'sets' | 'kana' | 'radicals' | 'progress' | 'outlier' | 'preferences';
-type StudyMode = 'cards' | 'quiz' | 'writing';
-type QuizQuestion = { character: string; prompt: string; correct: string; options: string[]; type: 'meaning' | 'reading' };
+type StudyMode = 'cards' | 'quiz' | 'typed-reading' | 'typed-meaning' | 'writing';
+type QuizQuestion = { character: string; prompt: string; correct: string; accepted: string[]; options: string[]; type: 'meaning' | 'reading' | 'typed-reading' | 'typed-meaning' };
 
 const navItems: { id: Screen; title: string; icon: typeof Home }[] = [
   { id: 'home', title: 'Today', icon: Home }, { id: 'kanji', title: 'Kanji', icon: Compass },
@@ -57,20 +60,35 @@ function newSet(name: string, now: number): StudySet {
   return { id: `set-${now}-${Math.random().toString(36).slice(2, 7)}`, name, kanji: [], words: [], createdAt: now };
 }
 
-function makeQuiz(items: RuntimeKanji[], count: number): QuizQuestion[] {
+function makeQuiz(items: RuntimeKanji[], count: number, mode: 'mixed' | 'typed-reading' | 'typed-meaning' = 'mixed'): QuizQuestion[] {
   const available = items.filter((item) => item.meaning && (item.on.length || item.kun.length));
   const mixed = [...available].sort((a, b) => ((a.code * 2654435761) >>> 0) - ((b.code * 2654435761) >>> 0));
   return mixed.slice(0, Math.min(count, mixed.length)).map((item, index) => {
-    const type: QuizQuestion['type'] = index % 2 ? 'reading' : 'meaning';
-    const correct = type === 'meaning' ? item.meaning! : [...item.on, ...item.kun][0] ?? '';
-    const options = [correct];
-    for (const candidate of mixed.slice(index + 1).concat(mixed.slice(0, index))) {
-      const option = type === 'meaning' ? candidate.meaning : [...candidate.on, ...candidate.kun][0];
-      if (option && !options.includes(option)) options.push(option);
-      if (options.length === 4) break;
+    const type: QuizQuestion['type'] = mode === 'typed-reading'
+      ? 'typed-reading'
+      : mode === 'typed-meaning'
+        ? 'typed-meaning'
+        : (index % 2 ? 'reading' : 'meaning');
+    const readings = [...item.on, ...item.kun];
+    const correct = type === 'meaning' || type === 'typed-meaning' ? item.meaning! : readings[0] ?? '';
+    const accepted = type === 'typed-reading' ? readings : [item.meaning!, item.translation ?? ''].filter(Boolean);
+    const options = type.startsWith('typed') ? [] : [correct];
+    if (!type.startsWith('typed')) {
+      for (const candidate of mixed.slice(index + 1).concat(mixed.slice(0, index))) {
+        const option = type === 'meaning' ? candidate.meaning : [...candidate.on, ...candidate.kun][0];
+        if (option && !options.includes(option)) options.push(option);
+        if (options.length === 4) break;
+      }
+      options.sort((a, b) => a.localeCompare(b));
     }
-    return { character: item.character, prompt: type === 'meaning' ? item.character : item.meaning!, correct,
-      options: options.sort((a, b) => a.localeCompare(b)), type };
+    return {
+      character: item.character,
+      prompt: type === 'reading' ? item.meaning! : item.character,
+      correct,
+      accepted,
+      options,
+      type,
+    };
   });
 }
 
@@ -118,11 +136,25 @@ export default function App() {
   const [sessionStart, setSessionStart] = useState(0);
   const [sessionMessage, setSessionMessage] = useState('');
   const [topSearch, setTopSearch] = useState('');
+  const [cramMode, setCramMode] = useState(false);
+  const [undoStack, setUndoStack] = useState<{ index: number; key: string; prev?: ReviewRecord; correct: boolean }[]>([]);
+  const [importText, setImportText] = useState('');
+  const [importName, setImportName] = useState('');
+  const [kanaQuizIndex, setKanaQuizIndex] = useState(0);
+  const [kanaQuizAnswer, setKanaQuizAnswer] = useState<string | null>(null);
+  const [showSentenceFurigana, setShowSentenceFurigana] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
   const kanjiSearchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { loadRuntimeCatalog().then(setCatalog).catch((error: Error) => setLoadError(error.message)); }, []);
   useEffect(() => { persistStudyState(appState); }, [appState]);
+  useEffect(() => {
+    const mode = appState.preferences.themeMode ?? (appState.preferences.amoledDark ? 'amoled' : 'light');
+    document.documentElement.dataset.theme = mode;
+  }, [appState.preferences.themeMode, appState.preferences.amoledDark]);
+  useEffect(() => {
+    setShowSentenceFurigana(appState.preferences.showFurigana ?? true);
+  }, [appState.preferences.showFurigana]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -137,8 +169,13 @@ export default function App() {
   const selected = entries.find((item) => item.character === selectedCharacter) ?? entries[0];
   const currentCard = entries.find((item) => item.character === queue[queueIndex]);
   const due = useMemo(() => dueKanji(appState), [appState]);
+  const dueWordIds = useMemo(() => dueWords(appState), [appState]);
   const doneToday = useMemo(() => todayNewKanji(appState), [appState]);
   const favorites = useMemo(() => new Set(appState.favorites), [appState.favorites]);
+  const progressStats = useMemo(
+    () => computeProgressStats(appState, entries),
+    [appState, entries],
+  );
   const filteredKanji = useMemo(() => {
     if (!catalog) return [];
     const result = searchRuntimeKanji(entries, kanjiQuery, {
@@ -212,7 +249,7 @@ export default function App() {
     setSetName(''); setActiveSetId(created.id);
   };
 
-  const finishSession = (correct: number, total: number, mode: StudyMode) => {
+  const finishSession = (correct: number, total: number, mode: SessionRecord['mode']) => {
     const now = Date.now();
     const record: SessionRecord = { id: `${now}`, mode, startedAt: sessionStart || now, finishedAt: now, total, correct };
     setAppState((state) => ({ ...state, sessions: [record, ...state.sessions].slice(0, 200) }));
@@ -229,33 +266,69 @@ export default function App() {
     }
     else {
       const reviewed = new Set(Object.values(appState.reviews).filter((item) => item.type === 'kanji').map((item) => item.id));
-      const fresh = [...entries].filter((item) => !reviewed.has(item.character) && !doneToday.has(item.character))
+      const fresh = [...entries].filter((item) => !reviewed.has(item.character) && !doneToday.has(item.character) && !isSuspended(appState, 'kanji', item.character))
         .sort((a, b) => (b.levels.jlpt ?? 0) - (a.levels.jlpt ?? 0) || (a.sequences.jlpt ?? a.sequence ?? 99999) - (b.sequences.jlpt ?? b.sequence ?? 99999))
         .slice(0, appState.preferences.dailyNew).map((item) => item.character);
       next = [...due, ...fresh];
       if (!next.length) next = entries.slice(0, 20).map((item) => item.character);
     }
     setQueue(next); setQueueIndex(0); setCardMode(mode); setSessionCorrect(0); setRevealed(false);
-    setQuizAnswer(null); setSessionStart(Date.now()); setScreen('study'); setSessionMessage('');
-    if (mode === 'quiz') setQuizQuestions(makeQuiz(next.flatMap((character) => { const found = entries.find((item) => item.character === character); return found ? [found] : []; }), 10));
+    setQuizAnswer(null); setUndoStack([]); setSessionStart(Date.now()); setScreen('study'); setSessionMessage('');
+    if (mode === 'quiz' || mode === 'typed-reading' || mode === 'typed-meaning') {
+      const quizType = mode === 'typed-reading' ? 'typed-reading' : mode === 'typed-meaning' ? 'typed-meaning' : 'mixed';
+      setQuizQuestions(makeQuiz(next.flatMap((character) => { const found = entries.find((item) => item.character === character); return found ? [found] : []; }), 10, quizType));
+    }
   };
 
   const answerCard = (rating: Rating) => {
     if (!currentCard) return;
-    setAppState((state) => recordReview(state, 'kanji', currentCard.character, rating));
+    const key = `kanji:${currentCard.character}`;
+    const prev = appState.reviews[key];
     const correct = rating === 'good' || rating === 'easy';
+    setUndoStack((stack) => [...stack, { index: queueIndex, key, prev, correct }]);
+    if (!cramMode) {
+      setAppState((state) => recordReview(state, 'kanji', currentCard.character, rating));
+    }
     if (correct) setSessionCorrect((count) => count + 1);
     const next = queueIndex + 1;
-    if (next >= queue.length) finishSession(sessionCorrect + (correct ? 1 : 0), queue.length, cardMode);
+    if (next >= queue.length) {
+      const sessionMode: SessionRecord['mode'] = (cardMode === 'quiz' || cardMode === 'typed-reading' || cardMode === 'typed-meaning')
+        ? 'quiz'
+        : cardMode === 'writing'
+          ? 'writing'
+          : 'cards';
+      finishSession(sessionCorrect + (correct ? 1 : 0), queue.length, sessionMode);
+    }
     else { setQueueIndex(next); setRevealed(false); setQuizAnswer(null); setDrawnPaths([]); }
+  };
+
+  const undoCardRating = () => {
+    const last = undoStack[undoStack.length - 1];
+    if (!last) return;
+    setUndoStack((stack) => stack.slice(0, -1));
+    setAppState((state) => {
+      const reviews = { ...state.reviews };
+      if (last.prev) reviews[last.key] = last.prev;
+      else delete reviews[last.key];
+      return { ...state, reviews };
+    });
+    if (last.correct) setSessionCorrect((c) => Math.max(0, c - 1));
+    setQueueIndex(last.index);
+    setRevealed(cardMode === 'cards');
   };
 
   const answerQuiz = (answer: string) => {
     if (quizAnswer || !currentQuestion) return;
     setQuizAnswer(answer);
-    const isCorrect = answer === currentQuestion.correct;
+    const isCorrect = currentQuestion.type === 'typed-reading'
+      ? matchesReading(answer, currentQuestion.accepted)
+      : currentQuestion.type === 'typed-meaning'
+        ? matchesMeaning(answer, currentQuestion.accepted)
+        : answer === currentQuestion.correct;
     if (isCorrect) setSessionCorrect((count) => count + 1);
-    setAppState((state) => recordReview(state, 'kanji', currentQuestion.character, isCorrect ? 'good' : 'again'));
+    if (!cramMode) {
+      setAppState((state) => recordReview(state, 'kanji', currentQuestion.character, isCorrect ? 'good' : 'again'));
+    }
   };
 
   const continueQuiz = () => {
@@ -298,6 +371,7 @@ export default function App() {
             .sort((a, b) => b.finishedAt - a.finishedAt)
             .slice(0, 200),
           notes: { ...(current.notes ?? {}), ...(imported.notes ?? {}) },
+          suspended: [...new Set([...(current.suspended ?? []), ...(imported.suspended ?? [])])],
         };
       });
       setSessionMessage('Backup merged');
@@ -349,7 +423,29 @@ export default function App() {
               {filteredKanji.length > visibleCount && <button className="show-more" onClick={() => setVisibleCount((count) => count + 72)}>Show more characters <ChevronRight size={14} /> <small>{Math.min(72, filteredKanji.length - visibleCount)} more</small></button>}
               <div className="data-note"><Sparkles size={13} /> {catalog.kanji.length.toLocaleString()} records from the recovered 7.8.3 content database</div>
             </div>
-            <KanjiDetailPanel item={selected} detail={detail} loading={detailLoading} favorite={favorites.has(selected.character)} onFavorite={() => toggleFavorite(selected.character)} onStudy={() => startCards('cards', [selected.character])} onWriting={() => startCards('writing', [selected.character])} onRadical={(code) => { setRadicalFilter(code); setKanjiQuery(''); }} onNext={(delta) => { const index = filteredKanji.findIndex((item) => item.character === selected.character); const next = filteredKanji[(index + delta + filteredKanji.length) % filteredKanji.length]; if (next) setSelectedCharacter(next.character); }} onWord={(id) => { void ensureWords().then(() => { setSelectedWordId(id); setScreen('words'); }); }} onSet={() => addToSet('kanji', selected.character)} playing={strokePlaying} onPlay={() => setStrokePlaying((playing) => !playing)} />
+            <KanjiDetailPanel
+              item={selected}
+              detail={detail}
+              loading={detailLoading}
+              favorite={favorites.has(selected.character)}
+              suspended={isSuspended(appState, 'kanji', selected.character)}
+              hasReview={Boolean(appState.reviews[`kanji:${selected.character}`])}
+              note={(appState.notes ?? {})[`kanji:${selected.character}`] ?? ''}
+              showFurigana={showSentenceFurigana}
+              onToggleFurigana={() => setShowSentenceFurigana((v) => !v)}
+              onSaveNote={(text) => setAppState((s) => saveNote(s, 'kanji', selected.character, text))}
+              onToggleSuspend={() => setAppState((s) => toggleSuspended(s, 'kanji', selected.character))}
+              onResetProgress={() => setAppState((s) => resetReview(s, 'kanji', selected.character))}
+              onFavorite={() => toggleFavorite(selected.character)}
+              onStudy={() => startCards('cards', [selected.character])}
+              onWriting={() => startCards('writing', [selected.character])}
+              onRadical={(code) => { setRadicalFilter(code); setKanjiQuery(''); }}
+              onNext={(delta) => { const index = filteredKanji.findIndex((item) => item.character === selected.character); const next = filteredKanji[(index + delta + filteredKanji.length) % filteredKanji.length]; if (next) setSelectedCharacter(next.character); }}
+              onWord={(id) => { void ensureWords().then(() => { setSelectedWordId(id); setScreen('words'); }); }}
+              onSet={() => addToSet('kanji', selected.character)}
+              playing={strokePlaying}
+              onPlay={() => setStrokePlaying((playing) => !playing)}
+            />
           </section>
         </>}
 
@@ -360,7 +456,7 @@ export default function App() {
             <div className="word-filters"><label>JLPT <select value={jlptFilter} onChange={(event) => setJlptFilter(Number(event.target.value))}><option value="0">Any level</option>{[1, 2, 3, 4, 5].map((level) => <option value={level} key={level}>N{level}</option>)}</select></label><label className="check-filter"><input type="checkbox" checked={commonWordsOnly} onChange={(event) => setCommonWordsOnly(event.target.checked)} /> Common words</label><span className="muted-inline">{wordLoading ? 'Preparing searchable words…' : `${wordResults.length.toLocaleString()} matches`}</span></div>
             {dataError && <p className="inline-error">{dataError}</p>}
             <div className="word-layout"><div className="word-list">{wordResults.slice(0, wordVisible).map((word) => <button key={word.id} className={`word-result ${selectedWordId === word.id ? 'selected' : ''}`} onClick={() => setSelectedWordId(word.id)}><span className="word-result-head"><b>{word.forms[0] || word.readings[0] || '—'}</b><small>{word.readings[0]}</small></span><span className="word-result-gloss">{short(word.glosses.join(' · '), 100)}</span><span className="word-result-tags">{word.common && <i>COMMON</i>}{word.jlpt ? <i>N{word.jlpt}</i> : null}</span></button>)}{!words && !wordLoading && <button className="button primary" onClick={() => void ensureWords()}>Load dictionary</button>}{wordLoading && <EmptyState title="Opening dictionary" copy="The local compressed index is loading." />}{words && wordResults.length === 0 && <EmptyState title="No matching words" copy="Try a kana reading or a shorter English phrase." />}{words && wordResults.length > wordVisible && <button className="show-more" onClick={() => setWordVisible((count) => count + 80)}>Show more words <ChevronRight size={14} /></button>}</div>
-              <aside className="word-detail">{selectedWord ? <><div className="detail-top"><span>DICTIONARY ENTRY · {selectedWord.id}</span><button className={`save-button ${appState.favoriteWords.includes(selectedWord.id) ? 'saved' : ''}`} onClick={() => toggleWordFavorite(selectedWord.id)} aria-label="Save word"><Bookmark size={17} fill={appState.favoriteWords.includes(selectedWord.id) ? 'currentColor' : 'none'} /></button></div><h2 className="word-detail-title">{selectedWord.forms[0] || selectedWord.readings[0]}</h2><div className="word-detail-readings">{selectedWord.readings.join(' · ')}{selectedWord.romaji.length > 0 && <span>{selectedWord.romaji.slice(0, 2).join(' · ')}</span>}</div><ol className="gloss-list">{selectedWord.glosses.map((gloss, index) => <li key={`${index}-${gloss}`}>{gloss}</li>)}</ol><div className="tag-list">{selectedWord.tags.slice(0, 9).map((tag) => <span key={tag}>{tag}</span>)}</div><button className="button secondary full-width" onClick={() => addToSet('word', selectedWord.id)}><Plus size={15} /> Add to collection</button><button className="text-link" onClick={() => { const found = entries.find((item) => selectedWord.forms.some((form) => form.includes(item.character))); if (found) { setSelectedCharacter(found.character); openScreen('kanji'); } }}>Find linked kanji <ArrowRight size={14} /></button></> : <EmptyState title="Choose a word" copy="Select an entry to see its readings and meanings." />}</aside>
+              <aside className="word-detail">{selectedWord ? <><div className="detail-top"><span>DICTIONARY ENTRY · {selectedWord.id}</span><button className={`save-button ${appState.favoriteWords.includes(selectedWord.id) ? 'saved' : ''}`} onClick={() => toggleWordFavorite(selectedWord.id)} aria-label="Save word"><Bookmark size={17} fill={appState.favoriteWords.includes(selectedWord.id) ? 'currentColor' : 'none'} /></button></div><h2 className="word-detail-title">{selectedWord.forms[0] || selectedWord.readings[0]}</h2><div className="word-detail-readings">{selectedWord.readings.join(' · ')}{selectedWord.romaji.length > 0 && <span>{selectedWord.romaji.slice(0, 2).join(' · ')}</span>}</div><ol className="gloss-list">{selectedWord.glosses.map((gloss, index) => <li key={`${index}-${gloss}`}>{gloss}</li>)}</ol><div className="tag-list">{selectedWord.tags.slice(0, 9).map((tag) => <span key={tag}>{tag}</span>)}</div><div className="note-box"><span className="reading-label">PERSONAL NOTE</span><textarea rows={2} placeholder="Write a memory cue for this word…" value={(appState.notes ?? {})[`word:${selectedWord.id}`] ?? ''} onChange={(event) => setAppState((s) => saveNote(s, 'word', selectedWord.id, event.target.value))} /></div><div className="backup-actions"><button className="button secondary" onClick={() => setAppState((s) => toggleSuspended(s, 'word', selectedWord.id))}>{isSuspended(appState, 'word', selectedWord.id) ? 'Unsuspend' : 'Suspend'}</button>{appState.reviews[`word:${selectedWord.id}`] && <button className="button secondary" onClick={() => setAppState((s) => resetReview(s, 'word', selectedWord.id))}>Reset</button>}</div><button className="button secondary full-width" onClick={() => addToSet('word', selectedWord.id)}><Plus size={15} /> Add to collection</button><button className="text-link" onClick={() => { const found = entries.find((item) => selectedWord.forms.some((form) => form.includes(item.character))); if (found) { setSelectedCharacter(found.character); openScreen('kanji'); } }}>Find linked kanji <ArrowRight size={14} /></button></> : <EmptyState title="Choose a word" copy="Select an entry to see its readings and meanings." />}</aside>
             </div>
             {wordResults.length > wordVisible && <p className="muted-inline center">Showing {wordVisible} of {wordResults.length.toLocaleString()} matches.</p>}
           </section>
@@ -369,21 +465,132 @@ export default function App() {
         {screen === 'study' && !currentCard && <>
           <PageHeading eyebrow="STUDY MODES" title={<>Practice with<br /><em>purpose.</em></>} copy="Choose what to practice and how you want to recall it." />
           {sessionMessage && <div className="toast" role="status"><Check size={15} />{sessionMessage}<button onClick={() => setSessionMessage('')} aria-label="Dismiss"><X size={14} /></button></div>}
-          <div className="study-launch-grid"><StudyLaunch icon={<BookOpen />} title="Flashcards" copy="Reveal the character, then rate how well you remembered." count={`${dueCount} due · ${appState.preferences.dailyNew} new per day`} action="Start cards" onClick={() => startCards('cards')} /><StudyLaunch icon={<CircleHelp />} title="Multiple choice" copy="Check readings and meanings with a short quiz." count="10 questions · local scoring" action="Start quiz" onClick={() => startCards('quiz')} /><StudyLaunch icon={<Feather />} title="Practice writing" copy="Draw each kanji stroke, then compare it with the reference." count="Mouse · touch · pen" action="Draw kanji" onClick={() => startCards('writing')} /><StudyLaunch icon={<Clock3 />} title="Review queue" copy="Practice characters whose local review date has arrived." count={`${dueCount} characters ready`} action="Review due" onClick={() => startCards('cards', [...due])} disabled={!dueCount} /></div>
-          <div className="settings-inline"><label>Card prompt<select value={appState.preferences.cardDirection} onChange={(event) => setAppState((state) => ({ ...state, preferences: { ...state.preferences, cardDirection: event.target.value as StudyState['preferences']['cardDirection'] } }))}><option value="meaning">Meaning → kanji</option><option value="reading">Reading → kanji</option><option value="kanji">Kanji → meaning</option></select></label><button className="text-link" onClick={() => openScreen('preferences')}>More study settings <ArrowRight size={14} /></button></div>
+          <div className="study-launch-grid">
+            <StudyLaunch icon={<BookOpen />} title="Flashcards" copy="Reveal the character, then rate how well you remembered." count={`${dueCount} due · ${appState.preferences.dailyNew} new per day`} action="Start cards" onClick={() => startCards('cards')} />
+            <StudyLaunch icon={<CircleHelp />} title="Multiple choice" copy="Check readings and meanings with a short quiz." count="10 questions · local scoring" action="Start quiz" onClick={() => startCards('quiz')} />
+            <StudyLaunch icon={<Type />} title="Type reading" copy="Type readings in romaji or kana for active recall." count="Built-in romaji → kana IME" action="Type reading" onClick={() => startCards('typed-reading')} />
+            <StudyLaunch icon={<Type />} title="Type meaning" copy="Type English meanings without multiple-choice hints." count="Active recall quiz" action="Type meaning" onClick={() => startCards('typed-meaning')} />
+            <StudyLaunch icon={<Feather />} title="Practice writing" copy="Draw each kanji stroke, then compare it with the reference." count="Mouse · touch · pen" action="Draw kanji" onClick={() => startCards('writing')} />
+            <StudyLaunch icon={<Clock3 />} title="Review queue" copy="Practice characters whose local review date has arrived." count={`${dueCount} kanji · ${dueWordIds.size} words due`} action="Review due" onClick={() => startCards('cards', [...due])} disabled={!dueCount} />
+          </div>
+          <div className="settings-inline">
+            <label>Card prompt<select value={appState.preferences.cardDirection} onChange={(event) => setAppState((state) => ({ ...state, preferences: { ...state.preferences, cardDirection: event.target.value as StudyState['preferences']['cardDirection'] } }))}><option value="meaning">Meaning → kanji</option><option value="reading">Reading → kanji</option><option value="kanji">Kanji → meaning</option></select></label>
+            <label className="check-filter"><input type="checkbox" checked={cramMode} onChange={(event) => setCramMode(event.target.checked)} /> Cram mode (keep FSRS intervals unchanged)</label>
+            <button className="text-link" onClick={() => openScreen('preferences')}>More study settings <ArrowRight size={14} /></button>
+          </div>
         </>}
 
-        {screen === 'study' && currentCard && <StudySession mode={cardMode} item={currentCard} question={currentQuestion} index={queueIndex} total={cardMode === 'quiz' ? quizQuestions.length : queue.length} revealed={revealed} answer={quizAnswer} correctCount={sessionCorrect} cardDirection={appState.preferences.cardDirection} ratingPreviews={previewIntervals(appState.reviews[`kanji:${currentCard.character}`], Date.now(), appState.preferences.desiredRetention)} onReveal={() => setRevealed(true)} onRate={answerCard} onQuizAnswer={answerQuiz} onQuizContinue={continueQuiz} onExit={() => { setScreen('study'); setQueue([]); setQuizQuestions([]); }} onDraw={(path) => setDrawnPaths((paths) => [...paths, path])} drawnPaths={drawnPaths} writingHint={writingHint} setWritingHint={setWritingHint} onUndo={() => setDrawnPaths((paths) => paths.slice(0, -1))} onClear={() => setDrawnPaths([])} onWritingCheck={(rating) => answerCard(rating)} />}
+        {screen === 'study' && currentCard && <StudySession
+          mode={cardMode}
+          item={currentCard}
+          question={currentQuestion}
+          index={queueIndex}
+          total={cardMode === 'quiz' || cardMode.startsWith('typed') ? quizQuestions.length : queue.length}
+          revealed={revealed}
+          answer={quizAnswer}
+          correctCount={sessionCorrect}
+          cardDirection={appState.preferences.cardDirection}
+          cramMode={cramMode}
+          canUndo={cardMode === 'cards' && undoStack.length > 0}
+          ratingPreviews={cramMode ? undefined : previewIntervals(appState.reviews[`kanji:${currentCard.character}`], Date.now(), appState.preferences.desiredRetention)}
+          onReveal={() => setRevealed(true)}
+          onRate={answerCard}
+          onUndoRating={undoCardRating}
+          onQuizAnswer={answerQuiz}
+          onQuizContinue={continueQuiz}
+          onExit={() => { setScreen('study'); setQueue([]); setQuizQuestions([]); }}
+          onDraw={(path) => setDrawnPaths((paths) => [...paths, path])}
+          drawnPaths={drawnPaths}
+          writingHint={writingHint}
+          setWritingHint={setWritingHint}
+          onUndo={() => setDrawnPaths((paths) => paths.slice(0, -1))}
+          onClear={() => setDrawnPaths([])}
+          onWritingCheck={(rating) => answerCard(rating)}
+        />}
 
         {screen === 'sets' && <>
           <PageHeading eyebrow="YOUR LIBRARY" title={<>Keep your<br /><em>favorites close.</em></>} copy="Save characters and words, then arrange them into study collections." />
           <div className="sets-create"><label><span>NEW COLLECTION</span><input value={setName} onChange={(event) => setSetName(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && createSet()} placeholder="Name this collection" /></label><button className="button primary" onClick={createSet} disabled={!setName.trim()}><Plus size={15} /> Create collection</button></div>
+          <div className="history-panel" style={{ marginBottom: 16 }}>
+            <div className="panel-heading"><div><span className="eyebrow">TEXT ANALYZER &amp; IMPORT</span><h2>Import kanji from pasted Japanese text</h2></div></div>
+            <div className="note-box">
+              <textarea className="analyzer-input" rows={3} placeholder="Paste any Japanese sentence or passage to extract unique kanji…" value={importText} onChange={(event) => setImportText(event.target.value)} />
+              <div className="backup-actions">
+                <input value={importName} onChange={(event) => setImportName(event.target.value)} placeholder="Collection name" style={{ padding: '7px 10px', border: '1px solid var(--rule)', background: 'transparent', color: 'var(--ink)' }} />
+                <button
+                  className="button secondary"
+                  disabled={!importName.trim() || extractKanjiCharacters(importText).length === 0}
+                  onClick={() => {
+                    const extracted = extractKanjiCharacters(importText);
+                    if (!extracted.length || !importName.trim()) return;
+                    const created = { ...newSet(importName.trim(), Date.now()), kanji: extracted };
+                    setAppState((s) => ({ ...s, sets: [created, ...s.sets] }));
+                    setActiveSetId(created.id);
+                    setImportName('');
+                    setImportText('');
+                    setSessionMessage(`Imported ${extracted.length} kanji`);
+                  }}
+                >
+                  <Plus size={14} /> Import ({extractKanjiCharacters(importText).length} kanji)
+                </button>
+              </div>
+            </div>
+          </div>
           {appState.sets.length > 0 && <div className="set-tabs">{appState.sets.map((set) => <button key={set.id} className={activeSetId === set.id ? 'selected' : ''} onClick={() => setActiveSetId(set.id)}>{set.name}<small>{set.kanji.length + set.words.length}</small></button>)}</div>}
-          {activeSet ? <div className="collection-content"><div className="collection-heading"><div><span className="eyebrow">COLLECTION</span><h2>{activeSet.name}</h2><p>{activeSet.kanji.length} kanji · {activeSet.words.length} words</p></div><div><button className="button secondary" onClick={() => startCards('cards', activeSet.kanji)} disabled={!activeSet.kanji.length}><Play size={14} /> Study set</button><button className="icon-button danger" onClick={() => { setAppState((state) => ({ ...state, sets: state.sets.filter((item) => item.id !== activeSet.id) })); setActiveSetId(null); }} aria-label="Delete collection"><X size={16} /></button></div></div><div className="collection-grid">{activeSet.kanji.map((character) => { const item = entries.find((entry) => entry.character === character); return item && <div className="collection-item" key={character}><button onClick={() => { setSelectedCharacter(character); openScreen('kanji'); }}><b>{character}</b><small>{short(item.meaning, 28)}</small></button><button className="remove-mini" onClick={() => setAppState((state) => ({ ...state, sets: state.sets.map((set) => set.id === activeSet.id ? { ...set, kanji: set.kanji.filter((value) => value !== character) } : set) }))} aria-label={`Remove ${character}`}>×</button></div>; })}{activeSet.words.map((id) => { const word = words?.find((entry) => entry.id === id); return <div className="collection-item" key={id}><button onClick={() => { void ensureWords().then(() => { setSelectedWordId(id); openScreen('words'); }); }}><b>{word?.forms[0] ?? `Word ${id}`}</b><small>{short(word?.glosses.join(' · '), 28)}</small></button></div>; })}{!activeSet.kanji.length && !activeSet.words.length && <EmptyState title="This collection is empty" copy="Use the bookmark or add button on a kanji or dictionary entry." />}</div></div> : <div className="collection-content"><div className="collection-heading"><div><span className="eyebrow">SAVED ITEMS</span><h2>Quick access</h2><p>{appState.favorites.length} kanji · {appState.favoriteWords.length} words</p></div><button className="button secondary" onClick={() => { setSavedOnly(true); openScreen('kanji'); }}>Browse saved kanji</button></div><div className="collection-grid">{appState.favorites.map((character) => { const item = entries.find((entry) => entry.character === character); return item && <button key={character} onClick={() => { setSelectedCharacter(character); openScreen('kanji'); }}><b>{character}</b><small>{short(item.meaning, 28)}</small></button>; })}{appState.favoriteWords.map((id) => { const word = words?.find((entry) => entry.id === id); return <button key={`word-${id}`} onClick={() => { void ensureWords().then(() => { setSelectedWordId(id); openScreen('words'); }); }}><b>{word?.forms[0] ?? `Word ${id}`}</b><small>{short(word?.glosses.join(' · ') ?? 'Saved word', 28)}</small></button>; })}{!appState.favorites.length && !appState.favoriteWords.length && <EmptyState title="Nothing saved yet" copy="Save a kanji or word to keep it handy." />}</div></div>}
+          {activeSet ? <div className="collection-content"><div className="collection-heading"><div><span className="eyebrow">COLLECTION</span><h2>{activeSet.name}</h2><p>{activeSet.kanji.length} kanji · {activeSet.words.length} words</p></div><div><button className="button secondary" onClick={() => startCards('cards', activeSet.kanji)} disabled={!activeSet.kanji.length}><Play size={14} /> Study set</button> <button className="button secondary" disabled={!activeSet.kanji.length && !activeSet.words.length} onClick={() => {
+            const rows = ['Front\tReading\tMeaning\tNotes\tTags'];
+            activeSet.kanji.forEach((ch) => {
+              const k = entries.find((item) => item.character === ch);
+              if (k) {
+                const reading = [...k.on, ...k.kun].join(' · ');
+                const note = (appState.notes ?? {})[`kanji:${ch}`] ?? '';
+                rows.push(`${k.character}\t${reading}\t${k.meaning ?? k.translation ?? ''}\t${note}\t${activeSet.name.replace(/\s+/g, '_')}`);
+              }
+            });
+            const blob = new Blob([rows.join('\n')], { type: 'text/tab-separated-values' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `kanjiforge-${activeSet.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.tsv`;
+            a.click();
+            URL.revokeObjectURL(url);
+          }}><Download size={14} /> Export Anki (.tsv)</button><button className="icon-button danger" onClick={() => { setAppState((state) => ({ ...state, sets: state.sets.filter((item) => item.id !== activeSet.id) })); setActiveSetId(null); }} aria-label="Delete collection"><X size={16} /></button></div></div><div className="collection-grid">{activeSet.kanji.map((character) => { const item = entries.find((entry) => entry.character === character); return item && <div className="collection-item" key={character}><button onClick={() => { setSelectedCharacter(character); openScreen('kanji'); }}><b>{character}</b><small>{short(item.meaning, 28)}</small></button><button className="remove-mini" onClick={() => setAppState((state) => ({ ...state, sets: state.sets.map((set) => set.id === activeSet.id ? { ...set, kanji: set.kanji.filter((value) => value !== character) } : set) }))} aria-label={`Remove ${character}`}>×</button></div>; })}{activeSet.words.map((id) => { const word = words?.find((entry) => entry.id === id); return <div className="collection-item" key={id}><button onClick={() => { void ensureWords().then(() => { setSelectedWordId(id); openScreen('words'); }); }}><b>{word?.forms[0] ?? `Word ${id}`}</b><small>{short(word?.glosses.join(' · '), 28)}</small></button></div>; })}{!activeSet.kanji.length && !activeSet.words.length && <EmptyState title="This collection is empty" copy="Use the bookmark or add button on a kanji or dictionary entry." />}</div></div> : <div className="collection-content"><div className="collection-heading"><div><span className="eyebrow">SAVED ITEMS</span><h2>Quick access</h2><p>{appState.favorites.length} kanji · {appState.favoriteWords.length} words</p></div><button className="button secondary" onClick={() => { setSavedOnly(true); openScreen('kanji'); }}>Browse saved kanji</button></div><div className="collection-grid">{appState.favorites.map((character) => { const item = entries.find((entry) => entry.character === character); return item && <button key={character} onClick={() => { setSelectedCharacter(character); openScreen('kanji'); }}><b>{character}</b><small>{short(item.meaning, 28)}</small></button>; })}{appState.favoriteWords.map((id) => { const word = words?.find((entry) => entry.id === id); return <button key={`word-${id}`} onClick={() => { void ensureWords().then(() => { setSelectedWordId(id); openScreen('words'); }); }}><b>{word?.forms[0] ?? `Word ${id}`}</b><small>{short(word?.glosses.join(' · ') ?? 'Saved word', 28)}</small></button>; })}{!appState.favorites.length && !appState.favoriteWords.length && <EmptyState title="Nothing saved yet" copy="Save a kanji or word to keep it handy." />}</div></div>}
         </>}
 
         {screen === 'kana' && <>
           <PageHeading eyebrow="HIRAGANA & KATAKANA" title={<>The sounds of<br /><em>Japanese.</em></>} copy="Explore the 148 kana entries with readings, origins, and stroke order." />
+          {(() => {
+            const quizPool = catalog.kana.filter((k) => !k.archaic && !k.diacritic && k.character);
+            const target = quizPool[kanaQuizIndex % Math.max(1, quizPool.length)];
+            if (!target) return null;
+            const distractors = quizPool.filter((k) => k.reading !== target.reading).slice(0, 3).map((k) => k.reading);
+            const opts = [target.reading, ...distractors].sort();
+            return (
+              <div className="kana-quiz-card">
+                <div className="panel-heading"><div><span className="eyebrow">QUICK KANA PRACTICE</span><h2>What sound is <strong style={{ fontFamily: 'var(--serif)', fontSize: 28 }}>{target.character}</strong> ({target.katakana ? 'Katakana' : 'Hiragana'})?</h2></div></div>
+                <div className="backup-actions">
+                  {opts.map((opt) => (
+                    <button
+                      key={opt}
+                      className={`button ${kanaQuizAnswer === opt ? 'primary' : 'secondary'}`}
+                      onClick={() => setKanaQuizAnswer(opt)}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                  <button
+                    className="button primary"
+                    onClick={() => { setKanaQuizAnswer(null); setKanaQuizIndex((i) => i + 7); }}
+                  >
+                    Next kana <ChevronRight size={14} />
+                  </button>
+                </div>
+                {kanaQuizAnswer && (
+                  <small>{kanaQuizAnswer === target.reading ? 'Correct!' : `Answer: ${target.reading}`}</small>
+                )}
+              </div>
+            );
+          })()}
           <div className="kana-toolbar"><label className="searchbox"><Search size={16} /><input value={kanaQuery} onChange={(event) => setKanaQuery(event.target.value)} placeholder="Find a kana or reading" /></label><div className="kana-switch"><button className="selected">Hiragana & katakana</button></div></div>
           <div className="kana-grid">{catalog.kana.filter((item) => normalizeSearch(`${item.character ?? ''} ${item.reading} ${item.meaning ?? ''} ${item.example ?? ''}`).includes(normalizeSearch(kanaQuery))).map((item) => <article key={`${item.character}-${item.reading}`} className="kana-card"><div className="kana-glyph">{item.character}</div><div className="kana-name"><b>{item.reading}</b><small>{item.katakana ? 'Katakana' : 'Hiragana'}{item.archaic ? ' · archaic' : ''}</small></div><div className="kana-origin">{item.origin ? `from ${item.origin}` : item.meaning || '—'}</div><div className="kana-strokes">{pathsToSvg(item.strokePaths, 'kana-paths')}<span>{item.strokeCount} strokes</span></div><small className="kana-example">{item.example}{item.meaning ? ` · ${item.meaning}` : ''}</small></article>)}</div>
         </>}
@@ -396,7 +603,61 @@ export default function App() {
 
         {screen === 'progress' && <>
           <PageHeading eyebrow="YOUR LEARNING HISTORY" title={<>Progress, one<br /><em>day at a time.</em></>} copy="Your review history stays on this device. These stats come from sessions in KanjiForge." />
-          <div className="progress-overview"><Metric label="Practiced" value={Object.keys(appState.reviews).length} /><Metric label="Due now" value={dueCount} /><Metric label="Sessions" value={appState.sessions.length} /><Metric label="Saved kanji" value={appState.favorites.length} /></div>
+          <div className="progress-overview">
+            <Metric label="Practiced" value={Object.keys(appState.reviews).length} />
+            <Metric label="Due now" value={dueCount} />
+            <Metric label="Streak (days)" value={progressStats.currentStreakDays} />
+            <Metric label="Best streak" value={progressStats.longestStreakDays} />
+          </div>
+          <section className="history-panel">
+            <div className="panel-heading"><div><span className="eyebrow">UPCOMING</span><h2>7-day review forecast</h2></div></div>
+            {(() => {
+              const max = Math.max(1, ...progressStats.forecastNext7Days.map((d) => d.count));
+              return (
+                <div className="forecast-chart">
+                  {progressStats.forecastNext7Days.map((d) => (
+                    <div className="forecast-bar-col" key={d.label}>
+                      <small>{d.count}</small>
+                      <div className="forecast-bar-track">
+                        <div className="forecast-bar-fill" style={{ height: d.count ? `${Math.max(12, (d.count / max) * 100)}%` : '0%' }} />
+                      </div>
+                      <small>{d.label}</small>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </section>
+          <section className="history-panel">
+            <div className="panel-heading"><div><span className="eyebrow">JLPT MASTERY</span><h2>Characters by level</h2></div><span className="muted-inline">21d+ mature</span></div>
+            <div className="mastery-list">
+              {progressStats.jlptMastery.map((lvl) => (
+                <div className="mastery-row" key={lvl.level}>
+                  <div className="mastery-head">
+                    <b>JLPT N{lvl.level}</b>
+                    <span>{lvl.studied}/{lvl.total} studied · {lvl.mature} mature</span>
+                  </div>
+                  <div className="progress-track"><span style={{ width: `${(lvl.studied / Math.max(1, lvl.total)) * 100}%` }} /></div>
+                </div>
+              ))}
+            </div>
+          </section>
+          {progressStats.troubleKanji.length > 0 && (
+            <section className="history-panel">
+              <div className="panel-heading">
+                <div><span className="eyebrow">NEEDS ATTENTION</span><h2>Trouble kanji</h2></div>
+                <button className="button secondary" onClick={() => startCards('cards', progressStats.troubleKanji.map((k) => k.character))}>Practice trouble kanji</button>
+              </div>
+              <div className="trouble-row">
+                {progressStats.troubleKanji.map((k) => (
+                  <button key={k.character} className="trouble-chip" onClick={() => { setSelectedCharacter(k.character); openScreen('kanji'); }}>
+                    <b style={{ fontFamily: 'var(--serif)', fontSize: 18 }}>{k.character}</b>
+                    <span>{k.lapses} lapses</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           <section className="history-panel"><div className="panel-heading"><div><span className="eyebrow">RECENT SESSIONS</span><h2>Your study history</h2></div><span className="muted-inline">Stored locally</span></div>{appState.sessions.length ? appState.sessions.slice(0, 30).map((session) => <div className="history-row" key={session.id}><span className="history-icon">{session.mode === 'quiz' ? <CircleHelp size={16} /> : session.mode === 'writing' ? <Feather size={16} /> : <BookOpen size={16} />}</span><div><b>{session.mode === 'quiz' ? 'Multiple choice' : session.mode === 'writing' ? 'Writing challenge' : 'Flashcards'}</b><small>{new Date(session.finishedAt).toLocaleString()}</small></div><strong>{session.correct}/{session.total}</strong></div>) : <EmptyState title="No sessions yet" copy="Start a card session or quiz to begin your progress history." />}</section>
           <section className="history-panel source-breakdown"><div className="panel-heading"><div><span className="eyebrow">LIBRARY CONTENT</span><h2>What is in this build</h2></div><span className="muted-inline">Recovered 7.8.3 data</span></div><div className="source-counts"><span><b>{catalog.kanji.length.toLocaleString()}</b> kanji</span><span><b>{catalog.radicals.length}</b> radicals</span><span><b>{catalog.kana.length}</b> kana</span><span><b>218,764</b> dictionary entries</span><span><b>16,277</b> sentences</span><span><b>87,950</b> example names</span></div><p className="source-note">Database tables are used as recovered. KLC text and SRS difficulty fields remain encoded; the Outlier binary tables are excluded. The local scheduler is independent of the original app.</p></section>
         </>}
@@ -411,7 +672,13 @@ export default function App() {
 
         {screen === 'preferences' && <>
           <PageHeading eyebrow="YOUR SETTINGS" title={<>Make it work<br /><em>for you.</em></>} copy="Set a comfortable pace and keep a portable copy of your learning state." />
-          <div className="preferences-layout"><section className="settings-panel"><div className="panel-heading"><div><span className="eyebrow">STUDY RHYTHM</span><h2>Practice preferences</h2></div></div><label className="setting-row"><span><b>New characters each day</b><small>How many unseen characters to add to a session.</small></span><select value={appState.preferences.dailyNew} onChange={(event) => setAppState((state) => ({ ...state, preferences: { ...state.preferences, dailyNew: Number(event.target.value) } }))}>{[5, 10, 15, 20, 30].map((item) => <option key={item} value={item}>{item}</option>)}</select></label><label className="setting-row"><span><b>Card prompt</b><small>Choose what appears before you reveal a character.</small></span><select value={appState.preferences.cardDirection} onChange={(event) => setAppState((state) => ({ ...state, preferences: { ...state.preferences, cardDirection: event.target.value as StudyState['preferences']['cardDirection'] } }))}><option value="meaning">Meaning → kanji</option><option value="reading">Reading → kanji</option><option value="kanji">Kanji → meaning</option></select></label><div className="setting-row"><span><b>Audio</b><small>Reference audio files were not recovered for this browser build.</small></span><span className="muted-inline">Unavailable</span></div></section><section className="settings-panel"><div className="panel-heading"><div><span className="eyebrow">BACKUP & PROVENANCE</span><h2>Your data stays yours</h2></div></div><p className="setting-intro">Export your favorites, collections, preferences, and local review history to a versioned JSON file. Import merges it with this browser's current state.</p><div className="backup-actions"><button className="button primary" onClick={exportState}><Download size={15} /> Export backup</button><button className="button secondary" onClick={() => fileRef.current?.click()}><Upload size={15} /> Import and merge</button><input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(event) => { void importState(event.target.files?.[0]); event.currentTarget.value = ''; }} /></div><h3>Content sources</h3><p className="setting-intro">Readable records come from the supplied Kanji Study 7.8.3 runtime database snapshot. The captured databases and transformed local data remain on this machine. The KLC text, SRS binary fields, and sparse Outlier BLOBs are not decoded.</p><p className="setting-intro">KANJIDIC2 and JMdict New Generation are available as separate EDRDG-licensed fallback sources. KanjiVG stroke data is separately licensed. Review state is generated by this browser app and does not reproduce the reference app's scheduler.</p><a className="text-link" href="licenses/EDRDG-General-Dictionary-License.html" target="_blank" rel="noreferrer">Dictionary licenses and acknowledgements <ArrowRight size={14} /></a></section></div>
+          <div className="preferences-layout"><section className="settings-panel"><div className="panel-heading"><div><span className="eyebrow">STUDY RHYTHM</span><h2>Practice preferences</h2></div></div>
+          <label className="setting-row"><span><b>Theme</b><small>Switch between Washi Light, Charcoal Dark, AMOLED Black, or System.</small></span><select value={appState.preferences.themeMode ?? 'light'} onChange={(event) => { const mode = event.target.value as StudyState['preferences']['themeMode']; setAppState((state) => ({ ...state, preferences: { ...state.preferences, themeMode: mode, amoledDark: mode === 'amoled' } })); }}><option value="system">System</option><option value="light">Washi Light</option><option value="dark">Charcoal Dark</option><option value="amoled">AMOLED Black</option></select></label>
+          <label className="setting-row"><span><b>New characters each day</b><small>How many unseen characters to add to a session.</small></span><select value={appState.preferences.dailyNew} onChange={(event) => setAppState((state) => ({ ...state, preferences: { ...state.preferences, dailyNew: Number(event.target.value) } }))}>{[5, 10, 15, 20, 30, 50, 100].map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+          <label className="setting-row"><span><b>Target retention (FSRS-5)</b><small>Higher retention schedules reviews more often.</small></span><select value={String(appState.preferences.desiredRetention ?? 0.9)} onChange={(event) => setAppState((state) => ({ ...state, preferences: { ...state.preferences, desiredRetention: Number(event.target.value) } }))}><option value="0.85">85%</option><option value="0.9">90%</option><option value="0.95">95%</option></select></label>
+          <label className="setting-row"><span><b>Show furigana</b><small>Display reading guides above kanji in example sentences.</small></span><input type="checkbox" checked={appState.preferences.showFurigana ?? true} onChange={(event) => setAppState((state) => ({ ...state, preferences: { ...state.preferences, showFurigana: event.target.checked } }))} /></label>
+          <label className="setting-row"><span><b>Card prompt</b><small>Choose what appears before you reveal a character.</small></span><select value={appState.preferences.cardDirection} onChange={(event) => setAppState((state) => ({ ...state, preferences: { ...state.preferences, cardDirection: event.target.value as StudyState['preferences']['cardDirection'] } }))}><option value="meaning">Meaning → kanji</option><option value="reading">Reading → kanji</option><option value="kanji">Kanji → meaning</option></select></label>
+          </section><section className="settings-panel"><div className="panel-heading"><div><span className="eyebrow">BACKUP & PROVENANCE</span><h2>Your data stays yours</h2></div></div><p className="setting-intro">Export your favorites, collections, preferences, and local review history to a versioned JSON file. Import merges it with this browser's current state.</p><div className="backup-actions"><button className="button primary" onClick={exportState}><Download size={15} /> Export backup</button><button className="button secondary" onClick={() => fileRef.current?.click()}><Upload size={15} /> Import and merge</button><input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(event) => { void importState(event.target.files?.[0]); event.currentTarget.value = ''; }} /></div><h3>Content sources</h3><p className="setting-intro">Readable records come from the supplied Kanji Study 7.8.3 runtime database snapshot. The captured databases and transformed local data remain on this machine. The KLC text, SRS binary fields, and sparse Outlier BLOBs are not decoded.</p><p className="setting-intro">KANJIDIC2 and JMdict New Generation are available as separate EDRDG-licensed fallback sources. KanjiVG stroke data is separately licensed. Review state is generated by this browser app using FSRS-5.</p><a className="text-link" href="licenses/EDRDG-General-Dictionary-License.html" target="_blank" rel="noreferrer">Dictionary licenses and acknowledgements <ArrowRight size={14} /></a></section></div>
         </>}
 
         <footer className="footer"><span>漢字は、一歩ずつ。</span><span>RECOVERED CONTENT DATABASE · LOCAL STUDY STATE <i>·</i> <button onClick={() => openScreen('preferences')}>SOURCES & BACKUP</button></span></footer>
@@ -428,9 +695,10 @@ function EmptyState({ title, copy }: { title: string; copy: string }) {
   return <div className="empty-state"><CircleHelp size={20} /><b>{title}</b><span>{copy}</span></div>;
 }
 
-function KanjiDetailPanel({ item, detail, loading, favorite, onFavorite, onStudy, onWriting, onRadical, onNext, onWord, onSet, playing, onPlay }: {
-  item: RuntimeKanji; detail: KanjiDetail | null; loading: boolean; favorite: boolean; onFavorite: () => void;
-  onStudy: () => void; onWriting: () => void; onRadical: (code: number) => void; onNext: (delta: number) => void;
+function KanjiDetailPanel({ item, detail, loading, favorite, suspended, hasReview, note, showFurigana, onToggleFurigana, onSaveNote, onToggleSuspend, onResetProgress, onFavorite, onStudy, onWriting, onRadical, onNext, onWord, onSet, playing, onPlay }: {
+  item: RuntimeKanji; detail: KanjiDetail | null; loading: boolean; favorite: boolean; suspended: boolean; hasReview: boolean; note: string;
+  showFurigana: boolean; onToggleFurigana: () => void; onSaveNote: (text: string) => void; onToggleSuspend: () => void; onResetProgress: () => void;
+  onFavorite: () => void; onStudy: () => void; onWriting: () => void; onRadical: (code: number) => void; onNext: (delta: number) => void;
   onWord: (id: number) => void; onSet: () => void; playing: boolean; onPlay: () => void;
 }) {
   const [tab, setTab] = useState<'overview' | 'examples' | 'sentences' | 'names'>('overview');
@@ -445,8 +713,19 @@ function KanjiDetailPanel({ item, detail, loading, favorite, onFavorite, onStudy
     {!!item.nanori.length && <div className="detail-extra"><span className="reading-label">NAME READINGS</span><p>{item.nanori.join(' · ')}</p></div>}
     <div className="source-facts">{item.levels.jlpt && <span>JLPT N{item.levels.jlpt}</span>}{item.levels.jouyou && <span>GRADE {item.levels.jouyou}</span>}{item.levels.frequency && <span>FREQ {item.sequences.frequency}</span>}{item.radicals.slice(0, 3).map((radical) => <button key={radical.code} onClick={() => onRadical(radical.code)}>{radical.character} · {radical.meaning}</button>)}</div>
     {item.decomposition && <div className="detail-extra"><span className="reading-label">DECOMPOSITION</span><p>{item.decomposition}</p></div>}
+    <div className="note-box">
+      <span className="reading-label">PERSONAL NOTE</span>
+      <textarea rows={2} placeholder={`Write a mnemonic for ${item.character}…`} value={note} onChange={(event) => onSaveNote(event.target.value)} />
+    </div>
+    <div className="backup-actions">
+      <button className="button secondary" onClick={onToggleSuspend}>{suspended ? 'Unsuspend' : 'Suspend'}</button>
+      {hasReview && <button className="button secondary" onClick={onResetProgress}>Reset progress</button>}
+    </div>
     <div className="detail-tabs" role="tablist" aria-label="Kanji details">{(['overview', 'examples', 'sentences', 'names'] as const).map((value) => <button role="tab" aria-selected={tab === value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)} key={value}>{value === 'overview' ? 'Overview' : value === 'examples' ? `Words ${detail?.words.length ? `· ${detail.words.length}` : ''}` : value === 'sentences' ? 'Sentences' : 'Names'}</button>)}</div>
-    <div className="detail-tab-content">{loading ? <span className="muted-inline">Loading linked records…</span> : tab === 'overview' ? <><div className="overview-examples"><span className="section-title">EXAMPLE WORDS</span>{detail?.words.slice(0, 4).map((word) => <button className="word-row" key={word.id} onClick={() => onWord(word.id)}><span className="word-kanji">{word.forms[0] || word.readings[0]}</span><span className="word-reading">{word.readings[0]}</span><span className="word-meaning">{short(word.glosses[0], 44)}</span></button>)}</div><div className="overview-actions"><button onClick={onStudy}>Study this character <ChevronRight size={15} /></button></div></> : tab === 'examples' ? detail?.words.map((word) => <button className="word-row" key={word.id} onClick={() => onWord(word.id)}><span className="word-kanji">{word.forms[0] || word.readings[0]}</span><span className="word-reading">{word.readings[0]}</span><span className="word-meaning">{short(word.glosses[0], 44)}</span></button>) : tab === 'sentences' ? detail?.sentences.map((sentence) => <article className="sentence-row" key={sentence.id}><p lang="ja">{japaneseParts(sentence.text)}</p><small>{sentence.translation}</small></article>) : detail?.names.map((name) => <div className="name-row" key={name.id}><b>{name.name}</b><span>{name.reading}</span></div>)}
+    <div className="detail-tab-content">{loading ? <span className="muted-inline">Loading linked records…</span> : tab === 'overview' ? <><div className="overview-examples"><span className="section-title">EXAMPLE WORDS</span>{detail?.words.slice(0, 4).map((word) => <button className="word-row" key={word.id} onClick={() => onWord(word.id)}><span className="word-kanji">{word.forms[0] || word.readings[0]}</span><span className="word-reading">{word.readings[0]}</span><span className="word-meaning">{short(word.glosses[0], 44)}</span></button>)}</div><div className="overview-actions"><button onClick={onStudy}>Study this character <ChevronRight size={15} /></button></div></> : tab === 'examples' ? detail?.words.map((word) => <button className="word-row" key={word.id} onClick={() => onWord(word.id)}><span className="word-kanji">{word.forms[0] || word.readings[0]}</span><span className="word-reading">{word.readings[0]}</span><span className="word-meaning">{short(word.glosses[0], 44)}</span></button>) : tab === 'sentences' ? <>
+      {!!detail?.sentences.length && <button className="text-link" onClick={onToggleFurigana}>{showFurigana ? 'Hide furigana' : 'Show furigana'}</button>}
+      {detail?.sentences.map((sentence) => <article className="sentence-row" key={sentence.id}><p lang="ja">{showFurigana ? japaneseParts(sentence.text) : sentence.text.replace(/\{[^}]+\}/g, '').replace(/\u3000/g, '')}</p><small>{sentence.translation}</small></article>)}
+    </> : detail?.names.map((name) => <div className="name-row" key={name.id}><b>{name.name}</b><span>{name.reading}</span></div>)}
       {tab === 'sentences' && !detail?.sentences.length && <EmptyState title="No linked sentences" copy="No example sentence was linked to this character." />}
       {tab === 'names' && !detail?.names.length && <EmptyState title="No name examples" copy="No example names were linked to this character." />}
       {tab === 'examples' && !detail?.words.length && <EmptyState title="No linked words" copy="No dictionary entry was linked to this character." />}</div>
@@ -458,15 +737,18 @@ function StudyLaunch({ icon, title, copy, count, action, onClick, disabled = fal
   return <article className="study-launch"><span className="launch-icon">{icon}</span><span className="eyebrow">{count}</span><h2>{title}</h2><p>{copy}</p><button className="button secondary" onClick={onClick} disabled={disabled}>{action} <ArrowRight size={14} /></button></article>;
 }
 
-function StudySession({ mode, item, question, index, total, revealed, answer, correctCount, cardDirection, ratingPreviews, onReveal, onRate, onQuizAnswer, onQuizContinue, onExit, onDraw, drawnPaths, writingHint, setWritingHint, onUndo, onClear, onWritingCheck }: {
+function StudySession({ mode, item, question, index, total, revealed, answer, correctCount, cardDirection, cramMode, canUndo, ratingPreviews, onReveal, onRate, onUndoRating, onQuizAnswer, onQuizContinue, onExit, onDraw, drawnPaths, writingHint, setWritingHint, onUndo, onClear, onWritingCheck }: {
   mode: StudyMode; item: RuntimeKanji; question?: QuizQuestion; index: number; total: number; revealed: boolean;
-  answer: string | null; correctCount: number; cardDirection: StudyState['preferences']['cardDirection']; ratingPreviews: Record<Rating, number>; onReveal: () => void; onRate: (rating: Rating) => void;
+  answer: string | null; correctCount: number; cardDirection: StudyState['preferences']['cardDirection']; cramMode: boolean; canUndo: boolean;
+  ratingPreviews?: Record<Rating, number>; onReveal: () => void; onRate: (rating: Rating) => void; onUndoRating: () => void;
   onQuizAnswer: (answer: string) => void; onQuizContinue: () => void; onExit: () => void;
   onDraw: (path: string) => void; drawnPaths: string[]; writingHint: boolean; setWritingHint: (value: boolean) => void;
   onUndo: () => void; onClear: () => void; onWritingCheck: (rating: Rating) => void;
 }) {
   const drawing = useRef<{ pointer: number; points: string[] } | null>(null);
   const [livePath, setLivePath] = useState('');
+  const [typedInput, setTypedInput] = useState('');
+  useEffect(() => { setTypedInput(''); }, [index, question?.character]);
   const beginDraw = (event: PointerEvent<SVGSVGElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const point = `${(((event.clientX - rect.left) / rect.width) * 100).toFixed(1)},${(((event.clientY - rect.top) / rect.height) * 100).toFixed(1)}`;
@@ -484,11 +766,17 @@ function StudySession({ mode, item, question, index, total, revealed, answer, co
     drawing.current = null; setLivePath('');
   };
   const progress = Math.min(100, ((index + 1) / Math.max(1, total)) * 100);
+  const isTyped = mode === 'typed-reading' || mode === 'typed-meaning';
   return <section className="session-view">
-    <div className="session-top"><button className="back-link" onClick={onExit}><ArrowLeft size={15} /> Leave session</button><span>{mode === 'cards' ? 'FLASHCARDS' : mode === 'quiz' ? 'MULTIPLE CHOICE' : 'PRACTICE STROKES'}</span><span>{index + 1} / {total}</span></div><div className="session-progress"><span style={{ width: `${progress}%` }} /></div>
-    <div className="session-title"><div className="eyebrow">A MOMENT OF PRACTICE <span className="eyebrow-line" /></div><h1>{mode === 'writing' ? <>Practice the strokes.<br /><em>Draw from memory.</em></> : mode === 'quiz' ? <>Trust what you<br /><em>have learned.</em></> : <>Meet the character.<br /><em>Recall what you know.</em></>}</h1></div>
-    {mode === 'cards' && <div className="study-card"><div className="study-meta"><span>RECOGNITION · {String(index + 1).padStart(2, '0')}</span><button onClick={onExit} aria-label="Close study"><X size={18} /></button></div><div className="study-prompt"><span className="prompt-label">{cardDirection === 'meaning' ? 'MEANING' : cardDirection === 'reading' ? 'READING' : 'CHARACTER'}</span><strong>{cardDirection === 'meaning' ? item.meaning || item.translation || item.character : cardDirection === 'reading' ? [...item.on, ...item.kun][0] || item.meaning || item.character : item.character}</strong>{revealed && <><span className="answer-char">{item.character}</span><span className="answer-reading">{item.meaning}　·　{item.on.join(' · ')}　/　{item.kun.join(' · ')}</span>{item.strokePaths.length > 0 && pathsToSvg(item.strokePaths, 'answer-strokes')}</>}</div>{!revealed ? <button className="detail-cta reveal-button" onClick={onReveal}>Reveal answer <ChevronRight size={17} /></button> : <div className="rating-row"><span>How well did you recall it?</span><div>{(['again', 'hard', 'good', 'easy'] as Rating[]).map((rating) => <button key={rating} onClick={() => onRate(rating)}>{rating === 'again' ? 'Again' : rating === 'hard' ? 'Hard' : rating === 'good' ? 'Got it' : 'Easy'} <small>({formatCompactInterval(ratingPreviews[rating])})</small></button>)}</div></div>}</div>}
-    {mode === 'quiz' && question && <div className="quiz-card"><div className="quiz-prompt"><span className="prompt-label">{question.type === 'meaning' ? 'CHOOSE THE MEANING' : 'CHOOSE A READING'}</span><strong>{question.prompt}</strong></div><div className="quiz-options">{question.options.map((option) => <button key={option} className={answer === option ? option === question.correct ? 'correct' : 'incorrect' : ''} onClick={() => onQuizAnswer(option)} disabled={!!answer}><span>{option}</span>{answer === option && (option === question.correct ? <Check size={16} /> : <X size={16} />)}</button>)}</div>{answer && <div className="quiz-feedback"><span>{answer === question.correct ? 'Correct' : `The answer is ${question.correct}`}</span><button className="button primary" onClick={onQuizContinue}>Continue <ChevronRight size={14} /></button></div>}<div className="quiz-score">{correctCount} correct so far</div></div>}
+    <div className="session-top">
+      <button className="back-link" onClick={onExit}><ArrowLeft size={15} /> Leave session</button>
+      <span>{mode === 'cards' ? 'FLASHCARDS' : mode === 'writing' ? 'PRACTICE STROKES' : isTyped ? 'TYPED RECALL' : 'MULTIPLE CHOICE'} {cramMode && <em className="cram-pill">CRAM</em>}</span>
+      <span>{canUndo && <button className="text-link" onClick={onUndoRating} style={{ marginRight: 10 }}><RotateCcw size={13} /> Undo</button>}{index + 1} / {total}</span>
+    </div>
+    <div className="session-progress"><span style={{ width: `${progress}%` }} /></div>
+    <div className="session-title"><div className="eyebrow">A MOMENT OF PRACTICE <span className="eyebrow-line" /></div><h1>{mode === 'writing' ? <>Practice the strokes.<br /><em>Draw from memory.</em></> : mode === 'quiz' || isTyped ? <>Trust what you<br /><em>have learned.</em></> : <>Meet the character.<br /><em>Recall what you know.</em></>}</h1></div>
+    {mode === 'cards' && <div className="study-card"><div className="study-meta"><span>RECOGNITION · {String(index + 1).padStart(2, '0')}</span><button onClick={onExit} aria-label="Close study"><X size={18} /></button></div><div className="study-prompt"><span className="prompt-label">{cardDirection === 'meaning' ? 'MEANING' : cardDirection === 'reading' ? 'READING' : 'CHARACTER'}</span><strong>{cardDirection === 'meaning' ? item.meaning || item.translation || item.character : cardDirection === 'reading' ? [...item.on, ...item.kun][0] || item.meaning || item.character : item.character}</strong>{revealed && <><span className="answer-char">{item.character}</span><span className="answer-reading">{item.meaning}　·　{item.on.join(' · ')}　/　{item.kun.join(' · ')}</span>{item.strokePaths.length > 0 && pathsToSvg(item.strokePaths, 'answer-strokes')}</>}</div>{!revealed ? <button className="detail-cta reveal-button" onClick={onReveal}>Reveal answer <ChevronRight size={17} /></button> : <div className="rating-row"><span>How well did you recall it?</span><div>{(['again', 'hard', 'good', 'easy'] as Rating[]).map((rating) => <button key={rating} onClick={() => onRate(rating)}>{rating === 'again' ? 'Again' : rating === 'hard' ? 'Hard' : rating === 'good' ? 'Got it' : 'Easy'}{ratingPreviews && <small> ({formatCompactInterval(ratingPreviews[rating])})</small>}</button>)}</div></div>}</div>}
+    {(mode === 'quiz' || isTyped) && question && <div className="quiz-card"><div className="quiz-prompt"><span className="prompt-label">{question.type === 'typed-reading' ? 'TYPE READING (ROMAJI OR KANA)' : question.type === 'typed-meaning' ? 'TYPE ENGLISH MEANING' : question.type === 'meaning' ? 'CHOOSE THE MEANING' : 'CHOOSE A READING'}</span><strong>{question.prompt}</strong></div>{isTyped ? <div className="typed-quiz-box"><input value={typedInput} disabled={!!answer} placeholder={question.type === 'typed-reading' ? 'e.g. mizu or みず' : 'Meaning in English'} onChange={(event) => setTypedInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && typedInput.trim() && !answer) onQuizAnswer(typedInput.trim()); }} />{question.type === 'typed-reading' && typedInput.trim() && <small className="muted-inline">Preview: {toHiragana(typedInput)}</small>}{!answer && <button className="button primary" disabled={!typedInput.trim()} onClick={() => onQuizAnswer(typedInput.trim())}>Check answer</button>}</div> : <div className="quiz-options">{question.options.map((option) => <button key={option} className={answer === option ? option === question.correct ? 'correct' : 'incorrect' : ''} onClick={() => onQuizAnswer(option)} disabled={!!answer}><span>{option}</span>{answer === option && (option === question.correct ? <Check size={16} /> : <X size={16} />)}</button>)}</div>}{answer && <div className="quiz-feedback"><span>{(question.type === 'typed-reading' ? matchesReading(answer, question.accepted) : question.type === 'typed-meaning' ? matchesMeaning(answer, question.accepted) : answer === question.correct) ? 'Correct' : `The answer is ${question.correct}`}</span><button className="button primary" onClick={onQuizContinue}>Continue <ChevronRight size={14} /></button></div>}<div className="quiz-score">{correctCount} correct so far</div></div>}
     {mode === 'writing' && <div className="writing-card"><div className="writing-workspace"><div className="writing-head"><span className="prompt-label">DRAW EACH STROKE</span><span>{item.strokeCount ?? '—'} strokes</span></div><p className="writing-clue">{item.meaning || item.translation || 'Character'} · {item.on.slice(0, 2).join(' / ')}</p><div className="writing-canvas-wrap"><svg className="writing-canvas" viewBox="0 0 100 100" onPointerDown={beginDraw} onPointerMove={moveDraw} onPointerUp={endDraw} onPointerCancel={endDraw} aria-label="Drawing canvas"><path className="writing-grid" d="M50 2v96M2 50h96M16 16l68 68m0-68L16 84" />{writingHint && item.strokePaths.map((path, index) => <path className="writing-hint" d={path} key={`${index}-${path.length}`} />)}{drawnPaths.map((path, index) => <path className="drawing-line" d={path} key={`done-${index}`} />)}{livePath && <path className="drawing-line" d={livePath} />}</svg><span className="canvas-caption">Draw with mouse, touch, or pen</span></div><div className="writing-tools"><button onClick={onUndo} disabled={!drawnPaths.length}><RotateCcw size={14} /> Undo</button><button onClick={onClear} disabled={!drawnPaths.length}>Clear</button><button onClick={() => setWritingHint(!writingHint)} disabled={!item.strokePaths.length}><Eye size={14} /> {writingHint ? 'Hide stroke guide' : 'Show stroke guide'}</button>{!item.strokePaths.length && <span className="muted-inline">Stroke guide unavailable for this character</span>}</div></div><div className="writing-assessment"><span className="prompt-label">SELF-CHECK</span><h2>How did it feel?</h2><p>Compare your drawing with the sourced stroke paths. Your response sets the next review time.</p><div className="writing-reference">{pathsToSvg(item.strokePaths, 'writing-reference') ?? <span>Stroke guide unavailable</span>}<span>STROKE REFERENCE</span></div><div className="writing-ratings"><button onClick={() => onWritingCheck('again')}>Try again</button><button onClick={() => onWritingCheck('good')}>Got it</button></div></div></div>}
   </section>;
 }

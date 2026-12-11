@@ -8,11 +8,13 @@ import com.kanjiforge.app.data.reference.model.KanjiFilter
 import com.kanjiforge.app.data.reference.model.KanjiSummary
 import com.kanjiforge.app.data.reference.model.QuizCandidateInfo
 import com.kanjiforge.app.domain.CardDirection
+import com.kanjiforge.app.domain.CardState
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.ReviewRecord
 import com.kanjiforge.app.domain.ReviewScheduler
 import com.kanjiforge.app.domain.ReviewType
+import com.kanjiforge.app.domain.RomajiConverter
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionRecord
 import com.kanjiforge.app.domain.SessionSpec
@@ -38,9 +40,13 @@ data class QuizQuestionState(
     val prompt: QuizPrompt,
     val options: List<String>,
     val correctAnswer: String,
+    val acceptedAnswers: List<String> = listOf(correctAnswer),
+    val isTyped: Boolean = false,
+    val isListening: Boolean = false,
     val selectedAnswer: String? = null,
     val didNotKnow: Boolean = false,
     val wasCorrect: Boolean = false,
+    val optionToKanjiChar: Map<String, String> = emptyMap(),
 )
 
 data class StudyCardState(
@@ -53,6 +59,7 @@ data class StudyCardState(
     val quiz: QuizQuestionState? = null,
     val ratingPreviews: Map<Rating, String> = emptyMap(),
     val userNote: String = "",
+    val reviewIntervalDays: Double = 0.0,
 )
 
 sealed interface StudySessionUiState {
@@ -68,6 +75,9 @@ sealed interface StudySessionUiState {
         val isSubmitting: Boolean = false,
         val canUndo: Boolean = false,
         val guidedStrokeCheck: Boolean = true,
+        val cramMode: Boolean = false,
+        val correctCount: Int = 0,
+        val wrongCount: Int = 0,
     ) : StudySessionUiState
 
     data class Empty(
@@ -98,6 +108,7 @@ class StudySessionController(
     private val scope: CoroutineScope,
     private val saveScope: CoroutineScope = scope,
     private val quizFocus: QuizPrompt? = null,
+    private val cramMode: Boolean = false,
 ) {
     private val _state = MutableStateFlow<StudySessionUiState>(StudySessionUiState.Loading)
     val state: StateFlow<StudySessionUiState> = _state.asStateFlow()
@@ -148,6 +159,11 @@ class StudySessionController(
                 val now = clock.millis()
                 val prefs = store.preferences.first()
                 val allReviews = store.reviews.first()
+                val cardStates = store.cardStates.first()
+                val hiddenIds = cardStates
+                    .filter { it.type == ReviewType.KANJI && (it.suspended || it.isBuried(now)) }
+                    .map { it.id }
+                    .toSet()
                 val kanjiReviews = allReviews.filter { it.type == ReviewType.KANJI }
                 reviewedAtStart = kanjiReviews.asSequence().map { it.id }.toSet()
 
@@ -155,9 +171,9 @@ class StudySessionController(
                 val localStart = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
                     .atStartOfDay(zone).toInstant().toEpochMilli()
                 val newToday = kanjiReviews.count { it.firstReviewedAt >= localStart }
-                val remainingNew = (prefs.dailyNew - newToday).coerceAtLeast(0)
+                val remainingNew = if (cramMode) 100 else (prefs.dailyNew - newToday).coerceAtLeast(0)
 
-                val builtQueue = buildQueue(spec, kanjiReviews, remainingNew, now)
+                val builtQueue = buildQueue(spec, kanjiReviews, hiddenIds, remainingNew, now)
                 queue = builtQueue.toMutableList()
 
                 if (queue.isEmpty()) {
@@ -184,6 +200,7 @@ class StudySessionController(
                     isSubmitting = false,
                     canUndo = false,
                     guidedStrokeCheck = prefs.guidedStrokeCheck,
+                    cramMode = cramMode,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -209,7 +226,9 @@ class StudySessionController(
                 val charId = current.card.summary.character
                 val previousReview = store.reviews.first()
                     .firstOrNull { it.type == ReviewType.KANJI && it.id == charId }
-                store.recordReview(ReviewType.KANJI, charId, rating, clock.millis())
+                if (!cramMode) {
+                    store.recordReview(ReviewType.KANJI, charId, rating, clock.millis())
+                }
                 val wasCorrect = rating == Rating.GOOD || rating == Rating.EASY
                 undoStack += UndoSnapshot(
                     index = current.index,
@@ -262,6 +281,9 @@ class StudySessionController(
                     isSubmitting = false,
                     canUndo = undoStack.isNotEmpty(),
                     guidedStrokeCheck = prefs.guidedStrokeCheck,
+                    cramMode = cramMode,
+                    correctCount = correctCount,
+                    wrongCount = (answeredCount - correctCount).coerceAtLeast(0),
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -289,27 +311,184 @@ class StudySessionController(
 
         scope.launch {
             try {
+                val now = clock.millis()
                 val isCorrect = option != null && option == quiz.correctAnswer
-                store.recordReview(
-                    ReviewType.KANJI,
-                    current.card.summary.character,
-                    if (isCorrect) Rating.GOOD else Rating.AGAIN,
-                    clock.millis(),
-                )
+                if (!isCorrect && option != null) {
+                    val confusedChar = quiz.optionToKanjiChar[option]
+                    if (!confusedChar.isNullOrBlank() && confusedChar != current.card.summary.character) {
+                        store.recordConfusion(current.card.summary.character, confusedChar, now)
+                    }
+                }
+                if (!cramMode) {
+                    store.recordReview(
+                        ReviewType.KANJI,
+                        current.card.summary.character,
+                        if (isCorrect) Rating.GOOD else Rating.AGAIN,
+                        now,
+                    )
+                }
                 val updatedQuiz = quiz.copy(
                     selectedAnswer = option.orEmpty(),
                     didNotKnow = option.isNullOrBlank(),
                     wasCorrect = isCorrect,
                 )
+                val nextCorrect = correctCount + if (isCorrect) 1 else 0
+                val nextWrong = (answeredCount + 1 - nextCorrect).coerceAtLeast(0)
                 _state.value = current.copy(
                     card = current.card.copy(quiz = updatedQuiz),
                     isSubmitting = false,
+                    correctCount = nextCorrect,
+                    wrongCount = nextWrong,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 val latest = _state.value as? StudySessionUiState.Active
                 if (latest != null) _state.value = latest.copy(isSubmitting = false)
             }
+        }
+    }
+
+    fun submitTypedAnswer(input: String) {
+        val current = _state.value as? StudySessionUiState.Active ?: return
+        val quiz = current.card.quiz ?: return
+        if (!quiz.isTyped || quiz.selectedAnswer != null || current.isSubmitting) return
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return
+        _state.value = current.copy(isSubmitting = true)
+
+        scope.launch {
+            try {
+                val isCorrect = when (quiz.prompt) {
+                    QuizPrompt.TYPED_READING -> RomajiConverter.matchesReading(trimmed, quiz.acceptedAnswers)
+                    QuizPrompt.TYPED_MEANING -> RomajiConverter.matchesMeaning(trimmed, quiz.acceptedAnswers)
+                    else -> trimmed.equals(quiz.correctAnswer, ignoreCase = true)
+                }
+                if (!cramMode) {
+                    store.recordReview(
+                        ReviewType.KANJI,
+                        current.card.summary.character,
+                        if (isCorrect) Rating.GOOD else Rating.AGAIN,
+                        clock.millis(),
+                    )
+                }
+                val displayInput = if (quiz.prompt == QuizPrompt.TYPED_READING && RomajiConverter.isAsciiRomaji(trimmed)) {
+                    "$trimmed (${RomajiConverter.toHiragana(trimmed)})"
+                } else {
+                    trimmed
+                }
+                val updatedQuiz = quiz.copy(
+                    selectedAnswer = displayInput,
+                    didNotKnow = false,
+                    wasCorrect = isCorrect,
+                )
+                val nextCorrect = correctCount + if (isCorrect) 1 else 0
+                val nextWrong = (answeredCount + 1 - nextCorrect).coerceAtLeast(0)
+                _state.value = current.copy(
+                    card = current.card.copy(quiz = updatedQuiz),
+                    isSubmitting = false,
+                    correctCount = nextCorrect,
+                    wrongCount = nextWrong,
+                )
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val latest = _state.value as? StudySessionUiState.Active
+                if (latest != null) _state.value = latest.copy(isSubmitting = false)
+            }
+        }
+    }
+
+    fun buryCurrentCard() {
+        val current = _state.value as? StudySessionUiState.Active ?: return
+        if (current.isSubmitting) return
+        _state.value = current.copy(isSubmitting = true)
+        scope.launch {
+            try {
+                val now = clock.millis()
+                val zone = clock.zone
+                val tomorrowStart = Instant.ofEpochMilli(now)
+                    .atZone(zone)
+                    .toLocalDate()
+                    .plusDays(1)
+                    .atStartOfDay(zone)
+                    .toInstant()
+                    .toEpochMilli()
+                store.buryUntil(ReviewType.KANJI, current.card.summary.character, tomorrowStart, now)
+                skipCurrentCardInternal()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val latest = _state.value as? StudySessionUiState.Active
+                if (latest != null) _state.value = latest.copy(isSubmitting = false)
+            }
+        }
+    }
+
+    fun suspendCurrentCard() {
+        val current = _state.value as? StudySessionUiState.Active ?: return
+        if (current.isSubmitting) return
+        _state.value = current.copy(isSubmitting = true)
+        scope.launch {
+            try {
+                store.setSuspended(ReviewType.KANJI, current.card.summary.character, true, clock.millis())
+                skipCurrentCardInternal()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val latest = _state.value as? StudySessionUiState.Active
+                if (latest != null) _state.value = latest.copy(isSubmitting = false)
+            }
+        }
+    }
+
+    fun skipCurrentCard() {
+        val current = _state.value as? StudySessionUiState.Active ?: return
+        if (current.isSubmitting) return
+        _state.value = current.copy(isSubmitting = true)
+        scope.launch {
+            try {
+                skipCurrentCardInternal()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val latest = _state.value as? StudySessionUiState.Active
+                if (latest != null) _state.value = latest.copy(isSubmitting = false)
+            }
+        }
+    }
+
+    private suspend fun skipCurrentCardInternal() {
+        val prefs = store.preferences.first()
+        val nextIndex = currentIndex + 1
+        if (nextIndex >= queue.size) {
+            completed = true
+            finishIfAnswered()
+            _state.value = completeStateFor(spec, answeredCount, correctCount)
+        } else {
+            currentIndex = nextIndex
+            val now = clock.millis()
+            val reviewsById = store.reviews.first()
+                .filter { it.type == ReviewType.KANJI }
+                .associateBy { it.id }
+            val nextCard = prepareCard(
+                index = nextIndex,
+                summary = queue[nextIndex],
+                prefs = prefs,
+                reviewsById = reviewsById,
+                now = now,
+            )
+            val effectiveQuizFocus = if (mode == SessionMode.QUIZ) quizFocus ?: prefs.quizPrompt else null
+            _state.value = StudySessionUiState.Active(
+                card = nextCard,
+                index = nextIndex,
+                total = queue.size,
+                mode = mode,
+                headerSubtitle = headerSubtitleFor(spec, queue.size),
+                autoPlayAudio = prefs.autoPlayAudio,
+                quizFocus = effectiveQuizFocus,
+                isSubmitting = false,
+                canUndo = mode != SessionMode.QUIZ && undoStack.isNotEmpty(),
+                guidedStrokeCheck = prefs.guidedStrokeCheck,
+                cramMode = cramMode,
+                correctCount = correctCount,
+                wrongCount = (answeredCount - correctCount).coerceAtLeast(0),
+            )
         }
     }
 
@@ -412,6 +591,9 @@ class StudySessionController(
                 isSubmitting = false,
                 canUndo = mode != SessionMode.QUIZ && undoStack.isNotEmpty(),
                 guidedStrokeCheck = prefs.guidedStrokeCheck,
+                cramMode = cramMode,
+                correctCount = correctCount,
+                wrongCount = (answeredCount - correctCount).coerceAtLeast(0),
             )
         }
     }
@@ -419,6 +601,7 @@ class StudySessionController(
     private suspend fun buildQueue(
         spec: SessionSpec,
         kanjiReviews: List<ReviewRecord>,
+        hiddenIds: Set<String>,
         remainingNew: Int,
         now: Long,
     ): List<KanjiSummary> = when (spec) {
@@ -436,7 +619,7 @@ class StudySessionController(
                 level = spec.level,
                 offset = spec.offset,
                 limit = spec.batchSize.coerceIn(1, 100),
-            )
+            ).filter { it.character !in hiddenIds }
             buildStudyDeckBatch(
                 deck = deck,
                 reviews = kanjiReviews,
@@ -447,7 +630,7 @@ class StudySessionController(
         }
         SessionSpec.TroubleKanji -> {
             val trouble = kanjiReviews
-                .filter(ReviewScheduler::isTroubleReview)
+                .filter { it.id !in hiddenIds && ReviewScheduler.isTroubleReview(it) }
                 .sortedWith(
                     compareByDescending<ReviewRecord> { it.lapses }
                         .thenByDescending { it.difficulty ?: 0.0 }
@@ -458,10 +641,10 @@ class StudySessionController(
             trouble.mapNotNull { byChar[it.id] }
         }
         SessionSpec.DailyReview -> {
-            val due = kanjiReviews.filter { it.dueAt <= now }.sortedBy { it.dueAt }.take(30)
+            val due = kanjiReviews.filter { it.dueAt <= now && it.id !in hiddenIds }.sortedBy { it.dueAt }.take(30)
             val dueByChar = catalog.getKanjiSummaries(due.map { it.id })
             val dueCards = due.mapNotNull { dueByChar[it.id] }
-            val seen = kanjiReviews.asSequence().map { it.id }.toSet()
+            val seen = kanjiReviews.asSequence().map { it.id }.toSet() + hiddenIds
             val unseen = mutableListOf<KanjiSummary>()
             var pageOffset = 0
             while (unseen.size < remainingNew && pageOffset < 7071) {
@@ -487,15 +670,25 @@ class StudySessionController(
         val direction = if (isNewCard) CardDirection.KANJI else prefs.cardDirection
         val spokenReading = (detail.on + detail.kun).firstOrNull().orEmpty()
         val existingReview = reviewsById[summary.character]
-        val previews = scheduler.previewIntervals(
-            previous = existingReview,
-            now = now,
-            desiredRetention = prefs.desiredRetention.coerceIn(0.70, 0.99),
-        ).mapValues { (_, days) -> formatCompactInterval(days) }
+        val previews = if (cramMode) {
+            emptyMap()
+        } else {
+            scheduler.previewIntervals(
+                previous = existingReview,
+                now = now,
+                desiredRetention = prefs.desiredRetention.coerceIn(0.70, 0.99),
+            ).mapValues { (_, days) -> formatCompactInterval(days) }
+        }
         val note = store.observeNote(ReviewType.KANJI, summary.character).first().orEmpty()
 
         val quiz = if (mode == SessionMode.QUIZ) {
-            buildQuizQuestion(index = index, target = summary, detail = detail, preferred = quizFocus ?: prefs.quizPrompt)
+            buildQuizQuestion(
+                index = index,
+                target = summary,
+                detail = detail,
+                preferred = quizFocus ?: prefs.quizPrompt,
+                useSmartConfusable = prefs.smartDistractors,
+            )
         } else {
             null
         }
@@ -510,6 +703,7 @@ class StudySessionController(
             quiz = quiz,
             ratingPreviews = previews,
             userNote = note,
+            reviewIntervalDays = existingReview?.intervalDays ?: 0.0,
         )
     }
 
@@ -518,14 +712,25 @@ class StudySessionController(
         target: KanjiSummary,
         detail: KanjiDetail,
         preferred: QuizPrompt,
+        useSmartConfusable: Boolean = true,
     ): QuizQuestionState {
+        val similarFirst = if (useSmartConfusable) {
+            runCatching { catalog.findSimilarKanji(detail, limit = 6) }.getOrDefault(emptyList())
+                .filter { it.code != target.code }
+        } else {
+            emptyList()
+        }
         val pool = when (spec) {
-            is SessionSpec.SequenceSet -> catalog.searchStudyDeck(spec.family, spec.level, limit = 100)
+            is SessionSpec.SequenceSet -> {
+                val deck = catalog.searchStudyDeck(spec.family, spec.level, limit = 100)
+                if (deck.size >= 8) deck else (deck + buildSmartDistractorPool(index = index, target = target, detail = detail)).distinctBy { it.code }
+            }
             else -> buildSmartDistractorPool(index = index, target = target, detail = detail)
         }
-        val distractors = pool.filter { it.code != target.code }
+        val similarCodes = similarFirst.map { it.code }.toSet()
+        val fallback = pool.filter { it.code != target.code && it.code !in similarCodes }
             .shuffled(Random(randomSeed + index))
-            .take(11)
+        val distractors = (similarFirst + fallback).take(11)
         val allCandidates = (distractors + target).distinctBy { it.code }
 
         val includeWords = preferred == QuizPrompt.WORD || preferred == QuizPrompt.MIXED
@@ -548,8 +753,8 @@ class StudySessionController(
         fun answerText(item: KanjiSummary): String {
             val info: QuizCandidateInfo? = candidateInfos[item.code]
             return when (prompt) {
-                QuizPrompt.MEANING, QuizPrompt.MIXED -> item.meaning.ifBlank { item.character }
-                QuizPrompt.READING -> {
+                QuizPrompt.MEANING, QuizPrompt.MIXED, QuizPrompt.TYPED_MEANING -> item.meaning.ifBlank { item.character }
+                QuizPrompt.READING, QuizPrompt.TYPED_READING -> {
                     val reading = info?.readings?.firstOrNull()
                         ?: if (item.code == target.code) (detail.on + detail.kun).firstOrNull() else null
                     reading.orEmpty().ifBlank { item.meaning }
@@ -567,20 +772,84 @@ class StudySessionController(
                     } else null
                     sentence.orEmpty().ifBlank { item.meaning }
                 }
+                QuizPrompt.LISTENING -> {
+                    val meaning = item.meaning.ifBlank { item.character }
+                    "${item.character} · $meaning"
+                }
             }
         }
 
         val correct = answerText(target)
-        val options = makeQuizOptions(
-            correct = correct,
-            distractors = distractors.map(::answerText),
-            limit = 4,
-            random = Random(randomSeed + 31L * index),
-        )
+        val isTyped = prompt == QuizPrompt.TYPED_READING || prompt == QuizPrompt.TYPED_MEANING
+        val isListening = prompt == QuizPrompt.LISTENING
+        val acceptedAnswers = when (prompt) {
+            QuizPrompt.TYPED_READING -> {
+                val all = (targetInfo?.readings.orEmpty() + detail.on + detail.kun).filter(String::isNotBlank).distinct()
+                if (all.isNotEmpty()) all else listOf(correct)
+            }
+            QuizPrompt.TYPED_MEANING -> {
+                listOfNotNull(
+                    target.meaning.takeIf(String::isNotBlank),
+                    detail.translation.takeIf(String::isNotBlank),
+                ).distinct().ifEmpty { listOf(correct) }
+            }
+            else -> listOf(correct)
+        }
+        val optionLimit = if (prompt == QuizPrompt.SENTENCE) 4 else 6
+        val options = if (isTyped) {
+            emptyList()
+        } else if (useSmartConfusable && similarFirst.isNotEmpty()) {
+            val similarCodes = similarFirst.map { it.code }.toSet()
+            val rnd = Random(randomSeed + 31L * index)
+            val similarAnswers = distractors
+                .filter { it.code in similarCodes }
+                .map(::answerText)
+                .filter { it.isNotBlank() && it != correct }
+                .distinct()
+                .take(2)
+            val otherAnswers = distractors
+                .filter { it.code !in similarCodes }
+                .map(::answerText)
+                .filter { it.isNotBlank() && it != correct && it !in similarAnswers }
+                .distinct()
+                .shuffled(rnd)
+            val neededDistractors = optionLimit - 1
+            val chosen = (similarAnswers + otherAnswers).take(neededDistractors)
+            if (chosen.size < neededDistractors) {
+                makeQuizOptions(
+                    correct = correct,
+                    distractors = distractors.map(::answerText),
+                    limit = optionLimit,
+                    random = rnd,
+                )
+            } else {
+                (chosen + correct).shuffled(rnd)
+            }
+        } else {
+            makeQuizOptions(
+                correct = correct,
+                distractors = distractors.map(::answerText),
+                limit = optionLimit,
+                random = Random(randomSeed + 31L * index),
+            )
+        }
+        val optionToKanjiChar = buildMap {
+            distractors.forEach { cand ->
+                val text = answerText(cand)
+                if (text.isNotBlank() && text != correct) {
+                    putIfAbsent(text, cand.character)
+                }
+            }
+            put(correct, target.character)
+        }
         return QuizQuestionState(
             prompt = prompt,
             options = options,
             correctAnswer = correct,
+            acceptedAnswers = acceptedAnswers,
+            isTyped = isTyped,
+            isListening = isListening,
+            optionToKanjiChar = optionToKanjiChar,
         )
     }
 
@@ -660,6 +929,9 @@ class StudySessionController(
         return when (preferred) {
             QuizPrompt.MIXED -> available[position.mod(available.size)]
             QuizPrompt.READING -> if (hasReading) QuizPrompt.READING else QuizPrompt.MEANING
+            QuizPrompt.TYPED_READING -> if (hasReading) QuizPrompt.TYPED_READING else QuizPrompt.TYPED_MEANING
+            QuizPrompt.TYPED_MEANING -> QuizPrompt.TYPED_MEANING
+            QuizPrompt.LISTENING -> if (hasReading) QuizPrompt.LISTENING else QuizPrompt.MEANING
             QuizPrompt.WORD -> when {
                 hasWord -> QuizPrompt.WORD
                 hasReading -> QuizPrompt.READING
@@ -794,6 +1066,7 @@ class StudySessionViewModel(
     clock: Clock,
     applicationScope: CoroutineScope,
     quizFocus: QuizPrompt? = null,
+    cramMode: Boolean = false,
 ) : ViewModel() {
     private val controller = StudySessionController(
         mode = mode,
@@ -804,6 +1077,7 @@ class StudySessionViewModel(
         scope = viewModelScope,
         saveScope = applicationScope,
         quizFocus = quizFocus,
+        cramMode = cramMode,
     )
 
     val state: StateFlow<StudySessionUiState> = controller.state
@@ -816,7 +1090,11 @@ class StudySessionViewModel(
     fun undoLastRating() = controller.undoLastRating()
     fun toggleGuidedStrokeCheck(enabled: Boolean) = controller.toggleGuidedStrokeCheck(enabled)
     fun selectQuizOption(option: String?) = controller.selectQuizOption(option)
+    fun submitTypedAnswer(answer: String) = controller.submitTypedAnswer(answer)
     fun advanceAfterQuiz() = controller.advanceAfterQuiz()
+    fun buryCurrentCard() = controller.buryCurrentCard()
+    fun suspendCurrentCard() = controller.suspendCurrentCard()
+    fun skipCurrentCard() = controller.skipCurrentCard()
     fun requestExit() = controller.finishAndExit { _exitCompleted.value = true }
     fun onExitHandled() {
         _exitCompleted.value = false

@@ -227,4 +227,137 @@ class StudyCatalogTest {
         assertEquals("Country name", wordDetail.note)
         assertEquals(listOf("日", "本"), wordDetail.containedKanji.map { it.character })
     }
+
+    @Test
+    fun suspendedAndBuriedCardsAreExcludedFromDueCountsAndExportTsvWorks() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        val studyCatalog = StudyCatalog(catalog, store, clock, tickIntervalMs = 0L)
+
+        val d1 = KanjiDetail(
+            KanjiSummary(0x65E5, "日", "day", 4, 5, 1, 1), "", listOf("ニチ"), listOf("ひ"), emptyList(),
+            "nichi", emptyList(), emptyList(), "", 72, "Sun", emptyList(), emptyList(), emptyList(),
+        )
+        val d2 = KanjiDetail(
+            KanjiSummary(0x65E9, "早", "early", 6, 4, 1, 2), "", listOf("ソウ"), listOf("はやい"), emptyList(),
+            "sou", emptyList(), emptyList(), "", 72, "", emptyList(), emptyList(), emptyList(),
+        )
+        catalog.addKanji(d1)
+        catalog.addKanji(d2)
+        store._reviews.value = listOf(
+            ReviewRecord(ReviewType.KANJI, "日", 1, 1.0, dueAt = clock.millis() - 5000L, lastReviewedAt = clock.millis() - 86_400_000L, firstReviewedAt = clock.millis() - 86_400_000L, lastRating = Rating.GOOD),
+            ReviewRecord(ReviewType.KANJI, "早", 1, 1.0, dueAt = clock.millis() - 5000L, lastReviewedAt = clock.millis() - 86_400_000L, firstReviewedAt = clock.millis() - 86_400_000L, lastRating = Rating.GOOD),
+        )
+        store.setSuspended(ReviewType.KANJI, "日", true)
+        studyCatalog.buryUntilTomorrow(ReviewType.KANJI, "早")
+
+        val dashStates = studyCatalog.observeTodayDashboard().take(2).toList()
+        val dash = dashStates[1] as TodayDashboardState.Ready
+        assertEquals(0, dash.dueKanji)
+
+        val detail = studyCatalog.observeKanjiDetail(0x65E5).take(2).toList()[1] as KanjiDetailState.Ready
+        assertEquals(true, detail.cardState?.suspended)
+        assertTrue(detail.similarKanji.any { it.character == "早" })
+
+        val setId = store.createSet("Solar", listOf("日"), emptyList())
+        store.saveNote(ReviewType.KANJI, "日", "Core character")
+        val tsv = studyCatalog.exportCollectionAnkiTsv(setId)
+        assertTrue(tsv.startsWith("Front\tReading\tMeaning\tNotes\tTags"))
+        assertTrue(tsv.contains("日\tニチ · ひ\tday"))
+        assertTrue(tsv.contains("Core character"))
+    }
+
+    @Test
+    fun vacationModeShiftsDueDatesKanjiWallAndSentenceReaderAndConfusionsWork() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        val studyCatalog = StudyCatalog(catalog, store, clock, tickIntervalMs = 0L)
+
+        val dSun = KanjiDetail(
+            KanjiSummary(0x65E5, "日", "day", 4, 5, 1, 1), "day", listOf("ニチ"), listOf("ひ"), emptyList(),
+            "nichi", emptyList(), emptyList(), "", null, "", emptyList(),
+            listOf(com.kanjiforge.app.data.reference.model.SentenceSummary(10L, "日[ひ]と月[つき]が出[で]る。", "Sun and moon appear.")),
+            emptyList(),
+        )
+        val dMoon = KanjiDetail(
+            KanjiSummary(0x6708, "月", "moon", 4, 5, 1, 2), "moon", listOf("ゲツ"), listOf("つき"), emptyList(),
+            "getsu", emptyList(), emptyList(), "", null, "", emptyList(), emptyList(), emptyList(),
+        )
+        catalog.addKanji(dSun)
+        catalog.addKanji(dMoon)
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 5] = listOf(dSun.summary, dMoon.summary)
+
+        val initialDueAt = clock.millis() + 86_400_000L
+        store._reviews.value = listOf(
+            ReviewRecord(ReviewType.KANJI, "日", 3, 25.0, initialDueAt, clock.millis() - 10_000L, clock.millis() - 100_000L, Rating.GOOD),
+        )
+        store.recordConfusion("日", "月", clock.millis())
+
+        // Vacation mode pauses and shifts dueAt forward on resume
+        studyCatalog.setVacationMode(true)
+        assertTrue(store._preferences.value.vacationMode)
+        clock.advanceDays(5)
+        studyCatalog.setVacationMode(false)
+        assertFalse(store._preferences.value.vacationMode)
+        assertEquals(initialDueAt + 5 * 86_400_000L, store._reviews.value.first().dueAt)
+
+        // Kanji Wall reflects Mature for 日 and Unseen for 月
+        val wall = studyCatalog.observeKanjiWall(StudySequenceFamily.JLPT).take(2).toList()[1] as KanjiWallState.Ready
+        assertEquals(2, wall.totalCount)
+        assertEquals(1, wall.studiedCount)
+        assertEquals(1, wall.matureCount)
+        assertEquals(KanjiMasteryTier.MATURE, wall.tiles.first { it.character == "日" }.tier)
+        assertEquals(KanjiMasteryTier.UNSEEN, wall.tiles.first { it.character == "月" }.tier)
+
+        // Sentence Reader ranks "日と月が出る" (出 unknown? no: 日 known, 月/出 unknown -> 2 unknown -> challenge, or with 月 known -> 1 unknown)
+        val reader = studyCatalog.observeSentenceReader().take(2).toList()[1] as SentenceReaderState.Ready
+        assertEquals(1, reader.sentences.size)
+
+        // Progress includes 16-week heatmap + topConfusions + summaries
+        val progress = studyCatalog.observeProgress().take(2).toList()[1] as ProgressState.Ready
+        assertEquals(112, progress.heatmap.size)
+        assertEquals(1, progress.topConfusions.size)
+        assertEquals("月", progress.topConfusions.first().confusedChar)
+        assertEquals(0x6708, progress.confusionSummaries["月"]?.code)
+
+        // Quick inspect & Audio commute loader
+        val quick = studyCatalog.loadQuickInspectKanji("日")
+        assertEquals(KanjiMasteryTier.MATURE, quick?.tier)
+        val commute = studyCatalog.loadCommuteCards(CommuteSource.KANJI, limit = 10)
+        assertTrue(commute.any { it.headline == "日" })
+    }
+
+    @Test
+    fun partitionIntoStudySetsMergesTinyTailAndJlptShortTitlesMatchExpectedLabels() {
+        val items103 = (1..103).toList()
+        val sets103 = partitionIntoStudySets(items103, 10)
+        assertEquals(10, sets103.size)
+        assertEquals(90, sets103.last().first)
+        assertEquals(13, sets103.last().second.size)
+
+        val items106 = (1..106).toList()
+        val sets106 = partitionIntoStudySets(items106, 10)
+        assertEquals(11, sets106.size)
+        assertEquals(100, sets106.last().first)
+        assertEquals(6, sets106.last().second.size)
+
+        val items100 = (1..100).toList()
+        val sets100 = partitionIntoStudySets(items100, 10)
+        assertEquals(10, sets100.size)
+        assertEquals(10, sets100.last().second.size)
+
+        val items7 = (1..7).toList()
+        val sets7 = partitionIntoStudySets(items7, 10)
+        assertEquals(1, sets7.size)
+        assertEquals(0, sets7.first().first)
+        assertEquals(7, sets7.first().second.size)
+
+        assertEquals("Beginner", StudySequenceFamily.JLPT.shortDeckTitle(5))
+        assertEquals("Basic", StudySequenceFamily.JLPT.shortDeckTitle(4))
+        assertEquals("Intermediate", StudySequenceFamily.JLPT.shortDeckTitle(3))
+        assertEquals("Advanced", StudySequenceFamily.JLPT.shortDeckTitle(2))
+        assertEquals("Expert", StudySequenceFamily.JLPT.shortDeckTitle(1))
+    }
 }

@@ -108,6 +108,10 @@ class SettingsViewModel(
         viewModelScope.launch { store.updatePreferences(transform) }
     }
 
+    fun setVacationMode(enabled: Boolean) {
+        viewModelScope.launch { store.setVacationMode(enabled) }
+    }
+
     fun onBackupSnackbarShown() {
         pendingSnackbarResult.value = null
     }
@@ -314,6 +318,58 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                PreferenceSwitch(
+                    title = "Show furigana",
+                    description = "Display hiragana reading guides above kanji in example sentences.",
+                    checked = preferences.showFurigana,
+                ) { checked -> viewModel.updatePreferences { it.copy(showFurigana = checked) } }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                PreferenceSwitch(
+                    title = "Calligraphy brush taper",
+                    description = "Vary stroke width naturally while writing instead of a uniform line.",
+                    checked = preferences.brushStyle,
+                ) { checked -> viewModel.updatePreferences { it.copy(brushStyle = checked) } }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                PreferenceSwitch(
+                    title = "Smart confusable distractors",
+                    description = "Include visually similar look-alike kanji in quiz choices and track mix-ups.",
+                    checked = preferences.smartDistractors,
+                ) { checked -> viewModel.updatePreferences { it.copy(smartDistractors = checked) } }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                PreferenceSwitch(
+                    title = "Vacation mode (pause reviews)",
+                    description = "Pause due reviews while away and shift scheduled dates forward when you resume.",
+                    checked = preferences.vacationMode,
+                ) { checked ->
+                    viewModel.setVacationMode(checked)
+                    StudyReminderScheduler.sync(context, preferences.copy(vacationMode = checked))
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text("Speech speed", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0.7f to "0.7× Slow", 1.0f to "1.0× Normal", 1.2f to "1.2× Fast").forEach { (rate, label) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(preferences.speechRate - rate) < 0.05f,
+                            onClick = {
+                                haptics(KanjiHaptic.TICK)
+                                viewModel.updatePreferences { it.copy(speechRate = rate) }
+                            },
+                            colors = chipColors,
+                            label = { Text(label) },
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 Text("Target retention (FSRS-5)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(0.85 to "85%", 0.90 to "90%", 0.95 to "95%").forEach { (value, label) ->
@@ -412,7 +468,7 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(top = 4.dp))
                 Text("Content sources", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Readable records come from the supplied Kanji Study 7.8.3 runtime snapshot. Encoded KLC and SRS fields and sparse Outlier binary payloads were not decoded. Stroke practice is a learner self-check; spaced repetition uses the FSRS-5 memory model (90% target retention). Japanese reading playback uses the device's system text-to-speech engine. No network, account, or automatic handwriting recognition is included.",
+                    "Readable records come from the supplied Kanji Study 7.8.3 runtime snapshot. Encoded KLC and SRS fields and sparse Outlier binary payloads were not decoded. Stroke checking and handwriting lookup run offline on-device; spaced repetition uses the FSRS-5 memory model. Japanese reading playback uses the device's system text-to-speech engine. Zero network permissions, accounts, or analytics.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

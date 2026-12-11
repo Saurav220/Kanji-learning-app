@@ -2,6 +2,7 @@ package com.kanjiforge.app.data.reference
 
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import com.kanjiforge.app.data.reference.model.ComponentKanjiCandidate
 import com.kanjiforge.app.data.reference.model.KanaSummary
 import com.kanjiforge.app.data.reference.model.KanjiDetail
 import com.kanjiforge.app.data.reference.model.KanjiFilter
@@ -21,7 +22,9 @@ import com.kanjiforge.app.data.reference.model.StudyRatingFilter
 import com.kanjiforge.app.data.reference.model.StudySequenceFamily
 import com.kanjiforge.app.data.reference.model.WordFilter
 import com.kanjiforge.app.data.reference.model.WordSummary
+import com.kanjiforge.app.domain.KanjiStrokeCandidate
 import com.kanjiforge.app.domain.Rating
+import com.kanjiforge.app.domain.RomajiConverter
 import com.kanjiforge.app.domain.formatFuriganaPlain
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -118,13 +121,24 @@ class SqliteReferenceCatalog private constructor(
         val args = mutableListOf<String>()
         val needle = query.trim()
         if (needle.isNotEmpty()) {
-            clauses += "(k.character LIKE ? OR k.meaning LIKE ? OR k.translation LIKE ? OR k.on_json LIKE ? OR k.kun_json LIKE ?)"
-            repeat(5) { args += "%$needle%" }
+            val baseClause = "k.character LIKE ? OR k.meaning LIKE ? OR k.translation LIKE ? OR k.on_json LIKE ? OR k.kun_json LIKE ? OR k.romanized_reading LIKE ?"
+            repeat(6) { args += "%$needle%" }
+            if (RomajiConverter.isAsciiRomaji(needle)) {
+                val hira = RomajiConverter.toHiragana(needle)
+                val kata = RomajiConverter.toKatakana(needle)
+                clauses += "($baseClause OR k.kun_json LIKE ? OR k.on_json LIKE ? OR k.kun_json LIKE ? OR k.on_json LIKE ?)"
+                args += "%$hira%"
+                args += "%$hira%"
+                args += "%$kata%"
+                args += "%$kata%"
+            } else {
+                clauses += "($baseClause)"
+            }
         }
         filters.jlpt?.let { clauses += "k.jlpt=?"; args += it.toString() }
         filters.grade?.let { clauses += "k.grade=?"; args += it.toString() }
         filters.strokeCount?.let { clauses += "k.stroke_count=?"; args += it.toString() }
-        filters.radical?.let { code ->
+        filters.effectiveRadicals.forEach { code ->
             clauses += """(k.classical_radical=? OR k.radicals_json LIKE ? OR k.radicals_json LIKE ?)"""
             args += code.toString()
             args += "%\"code\":$code,%"
@@ -461,6 +475,200 @@ class SqliteReferenceCatalog private constructor(
                     add(OutlierCharacterSummary(cursor.getLong(0), cursor.text(1), cursor.text(2), cursor.stringArray(3)))
                 }
             }
+        }
+    }
+
+    override suspend fun listKanjiStrokeCandidates(
+        minStrokes: Int,
+        maxStrokes: Int,
+        limit: Int,
+    ): List<KanjiStrokeCandidate> = withContext(ioDispatcher) {
+        val lo = minStrokes.coerceAtLeast(1)
+        val hi = maxStrokes.coerceAtLeast(lo)
+        val safeLimit = limit.coerceIn(1, 2000)
+        handle.rawQuery(
+            "SELECT code,character,COALESCE(NULLIF(meaning,''),translation,''),stroke_count,jlpt,grade,sequence,stroke_paths_json " +
+                "FROM kanji WHERE stroke_count BETWEEN ? AND ? " +
+                "AND stroke_paths_json IS NOT NULL AND stroke_paths_json != '' AND stroke_paths_json != '[]' " +
+                "ORDER BY jlpt IS NULL,jlpt DESC,sequence IS NULL,sequence,code LIMIT $safeLimit",
+            arrayOf(lo.toString(), hi.toString()),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val summary = cursor.toKanjiSummary()
+                    val paths = cursor.stringArray(7).filter(String::isNotBlank)
+                    if (paths.isNotEmpty()) {
+                        add(KanjiStrokeCandidate(summary = summary, strokePaths = paths))
+                    }
+                }
+            }
+        }
+    }
+
+    override suspend fun findSimilarKanji(detail: KanjiDetail, limit: Int): List<KanjiSummary> =
+        withContext(ioDispatcher) {
+            val safeLimit = limit.coerceIn(1, 24)
+            val targetStrokes = detail.summary.strokeCount ?: 0
+            val radicalCodes = buildList {
+                detail.radicals.forEach { add(it.code) }
+                detail.classicalRadical?.let { add(it) }
+            }.distinct().take(4)
+
+            if (radicalCodes.isEmpty() && detail.decomposition.isBlank()) return@withContext emptyList()
+
+            val orClauses = mutableListOf<String>()
+            val args = mutableListOf<String>(detail.summary.code.toString())
+            radicalCodes.forEach { code ->
+                orClauses += "(classical_radical=? OR radicals_json LIKE ? OR radicals_json LIKE ?)"
+                args += code.toString()
+                args += "%\"code\":$code,%"
+                args += "%\"code\":$code}%"
+            }
+            if (detail.decomposition.isNotBlank()) {
+                orClauses += "decomposition LIKE ?"
+                args += "%${detail.decomposition.take(2)}%"
+            }
+
+            val strokeClause = if (targetStrokes > 0) {
+                val lo = (targetStrokes - 2).coerceAtLeast(1)
+                val hi = targetStrokes + 2
+                args += lo.toString()
+                args += hi.toString()
+                "AND stroke_count BETWEEN ? AND ?"
+            } else {
+                ""
+            }
+
+            val sql = "SELECT code,character,COALESCE(NULLIF(meaning,''),translation,''),stroke_count,jlpt,grade,sequence " +
+                "FROM kanji WHERE code != ? AND (${orClauses.joinToString(" OR ")}) $strokeClause " +
+                "ORDER BY ABS(COALESCE(stroke_count, ?) - ?), jlpt IS NULL, jlpt DESC, sequence IS NULL, sequence LIMIT $safeLimit"
+            args += targetStrokes.toString()
+            args += targetStrokes.toString()
+
+            handle.rawQuery(sql, args.toTypedArray()).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.toKanjiSummary()) }
+            }
+        }
+
+    override suspend fun findOutlierForKanji(character: String, limit: Int): List<OutlierSummary> =
+        withContext(ioDispatcher) {
+            val ch = character.trim()
+            if (ch.isEmpty()) return@withContext emptyList()
+            val safeLimit = limit.coerceIn(1, 10)
+            val pattern = "%$ch%"
+            handle.rawQuery(
+                "SELECT id,name,text,key_concept,ancient_form FROM outlier_references " +
+                    "WHERE name LIKE ? OR ancient_form LIKE ? OR text LIKE ? " +
+                    "ORDER BY (name LIKE ?) DESC, key_concept DESC, id LIMIT $safeLimit",
+                arrayOf(pattern, pattern, pattern, pattern),
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add(OutlierSummary(cursor.getLong(0), cursor.text(1), cursor.text(2), cursor.getInt(3) != 0, cursor.text(4)))
+                    }
+                }
+            }
+        }
+
+    override suspend fun findComponentRelatives(detail: KanjiDetail, limit: Int): List<ComponentKanjiCandidate> =
+        withContext(ioDispatcher) {
+            val safeLimit = limit.coerceIn(1, 80)
+            val orClauses = mutableListOf<String>()
+            val args = mutableListOf<String>(detail.summary.code.toString())
+
+            orClauses += "decomposition LIKE ?"
+            args += "%${detail.summary.character}%"
+
+            val codes = buildList {
+                add(detail.summary.code)
+                detail.classicalRadical?.let { add(it) }
+                detail.radicals.forEach { add(it.code) }
+            }.distinct().take(4)
+
+            codes.forEach { radCode ->
+                orClauses += "(classical_radical=? OR radicals_json LIKE ? OR radicals_json LIKE ?)"
+                args += radCode.toString()
+                args += "%\"code\":$radCode,%"
+                args += "%\"code\":$radCode}%"
+            }
+
+            val sql = "SELECT code,character,COALESCE(NULLIF(meaning,''),translation,''),stroke_count,jlpt,grade,sequence," +
+                "on_json,radicals_json,classical_radical,decomposition " +
+                "FROM kanji WHERE code != ? AND (${orClauses.joinToString(" OR ")}) " +
+                "ORDER BY jlpt IS NULL, jlpt DESC, sequence IS NULL, sequence, code LIMIT $safeLimit"
+
+            handle.rawQuery(sql, args.toTypedArray()).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        val summary = cursor.toKanjiSummary()
+                        val onReadings = cursor.stringArray(7)
+                        val radCodes = buildSet {
+                            cursor.nullableInt(9)?.let { add(it) }
+                            val arr = runCatching { JSONArray(cursor.text(8)) }.getOrNull()
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val c = arr.optJSONObject(i)?.optInt("code", 0) ?: 0
+                                    if (c > 0) add(c)
+                                }
+                            }
+                        }
+                        val decomp = cursor.text(10)
+                        add(
+                            ComponentKanjiCandidate(
+                                summary = summary,
+                                onReadings = onReadings,
+                                radicalCodes = radCodes,
+                                decomposition = decomp,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+    override suspend fun listCandidateSentencesForKanji(
+        kanjiCodes: Collection<Int>,
+        limit: Int,
+    ): List<SentenceSummary> = withContext(ioDispatcher) {
+        val safeLimit = limit.coerceIn(1, 200)
+        val distinctCodes = kanjiCodes.filter { it > 0 }.distinct().take(400)
+        if (distinctCodes.isNotEmpty()) {
+            val placeholders = distinctCodes.joinToString(",") { "?" }
+            val args = distinctCodes.map(Int::toString).toTypedArray()
+            handle.rawQuery(
+                "SELECT s.id,s.text,s.translation FROM kanji_sentence l " +
+                    "JOIN sentences s ON s.id=l.sentence_id " +
+                    "WHERE l.kanji_code IN ($placeholders) " +
+                    "GROUP BY s.id ORDER BY MAX(l.recommended) DESC, LENGTH(s.text) ASC LIMIT $safeLimit",
+                args,
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add(SentenceSummary(cursor.getLong(0), cursor.text(1), cursor.text(2)))
+                    }
+                }
+            }
+        } else {
+            handle.rawQuery(
+                "SELECT s.id,s.text,s.translation FROM kanji_sentence l " +
+                    "JOIN sentences s ON s.id=l.sentence_id " +
+                    "JOIN kanji k ON k.code=l.kanji_code " +
+                    "WHERE k.jlpt=5 " +
+                    "GROUP BY s.id ORDER BY MAX(l.recommended) DESC, LENGTH(s.text) ASC LIMIT $safeLimit",
+                null,
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add(SentenceSummary(cursor.getLong(0), cursor.text(1), cursor.text(2)))
+                    }
+                }
+            }
+        }
+    }
+
+    override suspend fun countTotalKanji(): Int = withContext(ioDispatcher) {
+        handle.rawQuery("SELECT COUNT(*) FROM kanji", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
     }
 

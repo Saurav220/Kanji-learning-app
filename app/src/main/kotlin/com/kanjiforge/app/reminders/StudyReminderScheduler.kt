@@ -34,7 +34,7 @@ object StudyReminderScheduler {
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pendingIntent = buildPendingIntent(context)
-        if (!preferences.reminderEnabled) {
+        if (!preferences.reminderEnabled || preferences.vacationMode) {
             alarmManager.cancel(pendingIntent)
             return
         }

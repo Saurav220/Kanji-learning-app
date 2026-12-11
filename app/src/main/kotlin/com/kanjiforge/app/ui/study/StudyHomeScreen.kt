@@ -1,6 +1,10 @@
 package com.kanjiforge.app.ui.study
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,26 +22,36 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,11 +60,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -68,8 +87,8 @@ import com.kanjiforge.app.domain.displayLabel
 import com.kanjiforge.app.ui.components.EmptyMessage
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.ForgeProgressBar
-import com.kanjiforge.app.ui.components.KanjiGlyphBadge
 import com.kanjiforge.app.ui.components.KanjiHaptic
+import com.kanjiforge.app.ui.components.KanjiListRow
 import com.kanjiforge.app.ui.components.LevelCircleBadge
 import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.ModeIconBadge
@@ -286,97 +305,349 @@ fun StudyLevelsScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudySetsScreen(
     viewModel: StudySetsViewModel,
-    defaultQuizFocus: QuizPrompt,
-    onStartSet: (SessionMode, QuizPrompt?, offset: Int, batchSize: Int) -> Unit,
+    @Suppress("UNUSED_PARAMETER") defaultQuizFocus: QuizPrompt,
+    onOpenKanji: (Int) -> Unit = {},
+    onOpenReading: () -> Unit = {},
+    onStartSet: (SessionMode, QuizPrompt?, offset: Int, batchSize: Int, cramMode: Boolean) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var showModePicker by remember { mutableStateOf(false) }
-    var selectedMode by remember { mutableStateOf(SessionMode.CARDS) }
-    var selectedQuizFocus by remember { mutableStateOf(defaultQuizFocus) }
+    val haptics = rememberKanjiHaptics()
+    var showStudyMenu by remember { mutableStateOf(false) }
+    var pendingMenuTitle by remember { mutableStateOf("") }
     var pendingOffset by remember { mutableIntStateOf(0) }
     var pendingSize by remember { mutableIntStateOf(10) }
+    var previewSet by remember { mutableStateOf<DeckSetSummary?>(null) }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val columns = if (maxWidth >= 700.dp) 2 else 1
+    fun openStudyMenu(title: String, offset: Int, batchSize: Int) {
+        pendingMenuTitle = title
+        pendingOffset = offset
+        pendingSize = batchSize
+        showStudyMenu = true
+    }
 
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = if (columns > 1) 24.dp else 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item {
-                ScreenHeading(
-                    "STUDY SETS",
-                    viewModel.family.deckTitle(viewModel.level),
-                    "Each set keeps its place in the sequence. Pick any set to choose a study mode.",
-                )
-            }
-            when (val current = state) {
-                SequenceSetsState.Loading -> {
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    }
-                }
-                is SequenceSetsState.Error -> {
-                    item { Text(current.message, color = MaterialTheme.colorScheme.error) }
-                }
-                is SequenceSetsState.Ready -> {
-                    item {
-                        Text(
-                            "${current.totalKanji} kanji · ${current.sets.size} sets · ${current.remainingNew} new left today",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (current.sets.isEmpty()) {
-                        item {
-                            EmptyMessage("Empty level", "No kanji are available in this level.")
-                        }
-                    } else {
-                        val setRows = current.sets.chunked(columns)
-                        itemsIndexed(setRows, key = { _, row -> "${current.family.name}-${current.level}-set-${row.first().setNumber}" }, contentType = { _, _ -> "set-row" }) { _, row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                row.forEach { setSummary ->
-                                    StudyDeckSetRow(setSummary, Modifier.weight(1f)) {
-                                        pendingOffset = setSummary.offset
-                                        pendingSize = setSummary.batchSize
-                                        selectedMode = SessionMode.CARDS
-                                        selectedQuizFocus = defaultQuizFocus
-                                        showModePicker = true
-                                    }
-                                }
-                                if (row.size < columns) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
+    Column(Modifier.fillMaxSize()) {
+        when (val current = state) {
+            SequenceSetsState.Loading -> {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
+            is SequenceSetsState.Error -> {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) {
+                    Text(current.message, color = MaterialTheme.colorScheme.error)
+                }
+            }
+            is SequenceSetsState.Ready -> {
+                if (current.sets.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) {
+                        EmptyMessage("Empty level", "No kanji are available in this level.")
+                    }
+                } else {
+                    val activeSetIndex = remember(current.sets) {
+                        current.sets.indexOfFirst { it.due > 0 || it.learned < it.totalInSet }
+                            .takeIf { it >= 0 } ?: 0
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
+                        itemsIndexed(
+                            items = current.sets,
+                            key = { _, set -> "${current.family.name}-${current.level}-set-${set.setNumber}" },
+                            contentType = { _, _ -> "study-set-row" },
+                        ) { index, setSummary ->
+                            StudySetListRow(
+                                setSummary = setSummary,
+                                isActiveSet = index == activeSetIndex,
+                                onInspect = {
+                                    haptics(KanjiHaptic.TAP)
+                                    previewSet = setSummary
+                                },
+                                onStudy = {
+                                    openStudyMenu(
+                                        title = "${viewModel.family.shortDeckTitle(viewModel.level)} - Set ${setSummary.setNumber}",
+                                        offset = setSummary.offset,
+                                        batchSize = setSummary.batchSize,
+                                    )
+                                },
+                            )
+                            val dividerStart = if (index == current.sets.lastIndex) 0.dp else 64.dp
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = dividerStart),
+                                thickness = 0.75.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+                            )
+                        }
+                    }
+
+                    StudySetsBottomBar(
+                        title = viewModel.family.shortDeckTitle(viewModel.level),
+                        subtitle = "${current.sets.size} sets - ${current.totalKanji} kanji",
+                        enabled = current.sets.any { it.canStudy },
+                        onStudy = {
+                            openStudyMenu(
+                                title = viewModel.family.shortDeckTitle(viewModel.level),
+                                offset = 0,
+                                batchSize = current.totalKanji.coerceAtMost(100),
+                            )
+                        },
+                    )
+                }
+            }
         }
     }
 
-    if (showModePicker) {
-        StudyModePickerDialog(
-            selectedMode = selectedMode,
-            onSelectMode = { selectedMode = it },
-            selectedQuizFocus = selectedQuizFocus,
-            onSelectQuizFocus = { selectedQuizFocus = it },
-            onStart = {
-                showModePicker = false
-                val focus = if (selectedMode == SessionMode.QUIZ) selectedQuizFocus else null
-                onStartSet(selectedMode, focus, pendingOffset, pendingSize)
+    previewSet?.let { activePreview ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { previewSet = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Set ${activePreview.setNumber} - ${activePreview.totalInSet} kanji",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (activePreview.learned > 0 || activePreview.due > 0) {
+                            Text(
+                                text = "${activePreview.learned}/${activePreview.totalInSet} studied" +
+                                    if (activePreview.due > 0) " · ${activePreview.due} due" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    IconButton(onClick = { previewSet = null }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Close")
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = activePreview.kanjiItems,
+                        key = { it.code },
+                    ) { kanji ->
+                        ForgeCard(
+                            onClick = {
+                                previewSet = null
+                                onOpenKanji(kanji.code)
+                            },
+                        ) {
+                            KanjiListRow(
+                                character = kanji.character,
+                                title = kanji.meaning.ifBlank { "Kanji" },
+                                subtitle = listOfNotNull(
+                                    kanji.jlpt?.let { "N$it" },
+                                    kanji.strokeCount?.let { "$it strokes" },
+                                ).joinToString(" · "),
+                            )
+                        }
+                    }
+                }
+                Button(
+                    onClick = {
+                        previewSet = null
+                        openStudyMenu(
+                            title = "${viewModel.family.shortDeckTitle(viewModel.level)} - Set ${activePreview.setNumber}",
+                            offset = activePreview.offset,
+                            batchSize = activePreview.batchSize,
+                        )
+                    },
+                    enabled = activePreview.canStudy,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = if (activePreview.canStudy) "STUDY SET ${activePreview.setNumber}" else "LIMIT REACHED",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (showStudyMenu) {
+        SetStudyMenuDialog(
+            title = pendingMenuTitle,
+            onFlashcards = {
+                showStudyMenu = false
+                onStartSet(SessionMode.CARDS, null, pendingOffset, pendingSize, false)
             },
-            onDismiss = { showModePicker = false },
+            onQuiz = {
+                showStudyMenu = false
+                onStartSet(SessionMode.QUIZ, null, pendingOffset, pendingSize, false)
+            },
+            onWriting = {
+                showStudyMenu = false
+                onStartSet(SessionMode.WRITING, null, pendingOffset, pendingSize, false)
+            },
+            onReading = {
+                showStudyMenu = false
+                onOpenReading()
+            },
+            onDismiss = { showStudyMenu = false },
         )
     }
 }
+
+@Composable
+private fun SetStudyMenuDialog(
+    title: String,
+    onFlashcards: () -> Unit,
+    onQuiz: () -> Unit,
+    onWriting: () -> Unit,
+    onReading: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = KanjiForgeTheme.colors
+    val haptics = rememberKanjiHaptics()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = {
+                        haptics(KanjiHaptic.TAP)
+                        onDismiss()
+                    },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SetStudyMenuRow(
+                    title = "Flashcard study",
+                    subtitle = "Character rote memorization",
+                    accent = colors.modeWritingAccent,
+                    onClick = onFlashcards,
+                )
+                SetStudyMenuRow(
+                    title = "Multiple choice quizzes",
+                    subtitle = "Quick knowledge check",
+                    accent = colors.modeQuizAccent,
+                    onClick = onQuiz,
+                )
+                SetStudyMenuRow(
+                    title = "Writing challenges",
+                    subtitle = "Stroke detection and self-check",
+                    accent = colors.jlptColor(2),
+                    onClick = onWriting,
+                )
+                SetStudyMenuRow(
+                    title = "Learn by reading",
+                    subtitle = "Read kanji-graded exercises",
+                    accent = MaterialTheme.colorScheme.primary,
+                    onClick = onReading,
+                )
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+@Composable
+private fun SetStudyMenuRow(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val haptics = rememberKanjiHaptics()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button) {
+                haptics(KanjiHaptic.TAP)
+                onClick()
+            }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.28f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(15.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 17.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private val quizFocusPickerPrompts = listOf(
+    QuizPrompt.MEANING,
+    QuizPrompt.READING,
+    QuizPrompt.WORD,
+    QuizPrompt.SENTENCE,
+    QuizPrompt.MIXED,
+    QuizPrompt.LISTENING,
+)
 
 @Composable
 fun QuizFocusPickerDialog(
@@ -390,24 +661,31 @@ fun QuizFocusPickerDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
-            Text(
-                "Choose quiz focus",
-                style = MaterialTheme.typography.titleLarge,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Choose quiz focus",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = {
+                    haptics(KanjiHaptic.TAP)
+                    onDismiss()
+                }) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close")
+                }
+            }
         },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    "Pick what you want to be tested on in this session.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                QuizPrompt.entries.forEach { prompt ->
+                quizFocusPickerPrompts.forEach { prompt ->
                     val isCurrent = prompt == currentFocus
                     ForgeCard(
                         onClick = {
@@ -422,44 +700,30 @@ fun QuizFocusPickerDialog(
                         borderColor = if (isCurrent) MaterialTheme.colorScheme.primary else colors.cardBorder,
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    prompt.displayLabel(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (isCurrent) {
-                                    MetaPill(
-                                        text = "Last used",
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
-                            }
                             Text(
-                                prompt.description(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                prompt.displayLabel(),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
+                            if (isCurrent) {
+                                MetaPill(
+                                    text = "Last used",
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
                         }
                     }
                 }
             }
         },
         confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Cancel")
-            }
-        },
     )
 }
 
@@ -470,6 +734,8 @@ fun StudyModePickerDialog(
     onSelectMode: (SessionMode) -> Unit,
     selectedQuizFocus: QuizPrompt,
     onSelectQuizFocus: (QuizPrompt) -> Unit,
+    cramMode: Boolean = false,
+    onToggleCramMode: ((Boolean) -> Unit)? = null,
     onStart: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -516,7 +782,7 @@ fun StudyModePickerDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            QuizPrompt.entries.forEach { prompt ->
+                            quizFocusPickerPrompts.forEach { prompt ->
                                 FilterChip(
                                     selected = selectedQuizFocus == prompt,
                                     onClick = {
@@ -537,6 +803,29 @@ fun StudyModePickerDialog(
                     accent = colors.modeWritingAccent,
                     selected = selectedMode == SessionMode.WRITING,
                 ) { onSelectMode(SessionMode.WRITING) }
+                if (onToggleCramMode != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Cram mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Practice without changing FSRS intervals or due dates.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = cramMode,
+                            onCheckedChange = {
+                                haptics(KanjiHaptic.TICK)
+                                onToggleCramMode(it)
+                            },
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -644,57 +933,164 @@ private fun StudyLevelRow(
 }
 
 @Composable
-private fun StudyDeckSetRow(
+private fun StudySetListRow(
     setSummary: DeckSetSummary,
-    modifier: Modifier = Modifier,
+    isActiveSet: Boolean,
+    onInspect: () -> Unit,
     onStudy: () -> Unit,
 ) {
-    val progress = if (setSummary.totalInSet == 0) 0f else setSummary.learned.toFloat() / setSummary.totalInSet
-    val actionBg = when {
-        !setSummary.canStudy -> MaterialTheme.colorScheme.surfaceVariant
-        setSummary.due > 0 -> MaterialTheme.colorScheme.tertiaryContainer
-        else -> MaterialTheme.colorScheme.primaryContainer
-    }
-    val actionFg = when {
-        !setSummary.canStudy -> MaterialTheme.colorScheme.onSurfaceVariant
-        setSummary.due > 0 -> MaterialTheme.colorScheme.onTertiaryContainer
-        else -> MaterialTheme.colorScheme.onPrimaryContainer
-    }
-
-    ForgeCard(onClick = onStudy, enabled = setSummary.canStudy, modifier = modifier) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                KanjiGlyphBadge(
-                    glyph = setSummary.leadCharacter.ifBlank { setSummary.setNumber.toString() },
-                    size = 46.dp,
-                    accent = if (setSummary.canStudy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Set ${setSummary.setNumber}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "${setSummary.totalInSet} kanji · ${setSummary.learned} studied · ${setSummary.due} due",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+    val caretColor = MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 66.dp)
+            .clickable(onClick = onInspect)
+            .padding(end = 18.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.width(10.dp).height(16.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (isActiveSet) {
+                Canvas(modifier = Modifier.size(width = 7.dp, height = 10.dp)) {
+                    val path = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, size.height / 2f)
+                        lineTo(0f, size.height)
+                        close()
+                    }
+                    drawPath(path = path, color = caretColor)
                 }
-                MetaPill(
-                    text = setSummary.actionLabel,
-                    containerColor = actionBg,
-                    contentColor = actionFg,
-                )
             }
-            ForgeProgressBar(progress = progress, height = 4.dp)
-            if (!setSummary.canStudy) {
+        }
+        Box(
+            modifier = Modifier.width(46.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = setSummary.leadCharacter.ifBlank { setSummary.setNumber.toString() },
+                fontSize = 28.sp,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = "Set ${setSummary.setNumber} - ${setSummary.totalInSet} kanji",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (setSummary.learned > 0 || setSummary.due > 0) {
                 Text(
-                    "Today's new-kanji limit is reached.",
+                    text = "${setSummary.learned}/${setSummary.totalInSet} studied" +
+                        if (setSummary.due > 0) " · ${setSummary.due} due" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        Spacer(Modifier.width(12.dp))
+        StudyActionPillButton(
+            text = "STUDY",
+            enabled = setSummary.canStudy,
+            onClick = onStudy,
+        )
+    }
+}
+
+@Composable
+private fun StudySetsBottomBar(
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onStudy: () -> Unit,
+) {
+    val colors = KanjiForgeTheme.colors
+    Column(Modifier.fillMaxWidth()) {
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = colors.dockBorder,
+        )
+        Surface(color = colors.dockContainer) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                StudyActionPillButton(
+                    text = "STUDY",
+                    enabled = enabled,
+                    onClick = onStudy,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudyActionPillButton(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val haptics = rememberKanjiHaptics()
+    val colors = KanjiForgeTheme.colors
+    Surface(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, role = Role.Button) {
+                haptics(KanjiHaptic.TAP)
+                onClick()
+            },
+        shape = RoundedCornerShape(8.dp),
+        color = if (enabled) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.7f)),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
     }
 }

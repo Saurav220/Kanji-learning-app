@@ -6,7 +6,16 @@ enum class Rating { AGAIN, HARD, GOOD, EASY }
 enum class ReviewType { KANJI, WORD }
 enum class SessionMode { CARDS, QUIZ, WRITING }
 enum class CardDirection { MEANING, READING, KANJI }
-enum class QuizPrompt { MEANING, READING, WORD, SENTENCE, MIXED }
+enum class QuizPrompt {
+    MEANING,
+    READING,
+    WORD,
+    SENTENCE,
+    MIXED,
+    TYPED_READING,
+    TYPED_MEANING,
+    LISTENING,
+}
 enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED }
 
 data class ReviewRecord(
@@ -51,6 +60,12 @@ data class StudyPreferences(
     val reminderHour: Int = 20,
     val reminderMinute: Int = 0,
     val guidedStrokeCheck: Boolean = true,
+    val showFurigana: Boolean = true,
+    val speechRate: Float = 1.0f,
+    val brushStyle: Boolean = true,
+    val smartDistractors: Boolean = true,
+    val vacationMode: Boolean = false,
+    val vacationStartedAt: Long = 0L,
 ) {
     val effectiveThemeMode: ThemeMode
         get() = if (themeMode == ThemeMode.DARK && amoledDark) ThemeMode.AMOLED else themeMode
@@ -62,6 +77,39 @@ data class UserNote(
     val text: String,
     val updatedAt: Long,
 )
+
+data class CardState(
+    val type: ReviewType,
+    val id: String,
+    val suspended: Boolean = false,
+    val buriedUntil: Long = 0L,
+    val updatedAt: Long = 0L,
+) {
+    fun isBuried(now: Long): Boolean = buriedUntil > now
+}
+
+data class ConfusionPair(
+    val targetChar: String,
+    val confusedChar: String,
+    val count: Int,
+    val lastConfusedAt: Long,
+)
+
+data class HeatmapCell(
+    val date: LocalDate,
+    val count: Int,
+    val level: Int,
+    val isToday: Boolean,
+)
+
+enum class KanjiMasteryTier(val label: String) {
+    UNSEEN("Unseen"),
+    LEARNING("Learning"),
+    YOUNG("Young"),
+    MATURE("Mature"),
+    TROUBLE("Trouble"),
+    SUSPENDED("Suspended"),
+}
 
 data class DayForecast(
     val date: LocalDate,
@@ -127,4 +175,5 @@ data class BackupPayload(
     val sessions: List<SessionRecord>,
     val preferences: StudyPreferences,
     val notes: Map<String, String> = emptyMap(),
+    val suspended: List<String> = emptyList(),
 )

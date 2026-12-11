@@ -25,6 +25,8 @@ import java.util.UUID
 
 interface SpeechSpeaker : AutoCloseable {
     val isReady: StateFlow<Boolean>
+    fun setSpeechRate(rate: Float) {}
+    fun speakSlow(text: String): Boolean = speak(text)
     fun speak(text: String): Boolean
 }
 
@@ -45,6 +47,7 @@ class AndroidSpeechSpeaker(context: Context) : SpeechSpeaker {
     private var engine: TextToSpeech? = null
     private var closed = false
     private var pendingInitStatus: Int? = null
+    private var speechRate: Float = 1.0f
 
     init {
         val created = TextToSpeech(context.applicationContext) { status ->
@@ -72,9 +75,37 @@ class AndroidSpeechSpeaker(context: Context) : SpeechSpeaker {
                 return
             }
             val language = runCatching { current.setLanguage(Locale.JAPAN) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            runCatching { current.setSpeechRate(speechRate) }
             _isReady.value = status == TextToSpeech.SUCCESS &&
                 language != TextToSpeech.LANG_MISSING_DATA &&
                 language != TextToSpeech.LANG_NOT_SUPPORTED
+        }
+    }
+
+    override fun setSpeechRate(rate: Float) {
+        val clamped = rate.coerceIn(0.5f, 1.5f)
+        synchronized(lock) {
+            speechRate = clamped
+            if (!closed && _isReady.value) {
+                runCatching { engine?.setSpeechRate(clamped) }
+            }
+        }
+    }
+
+    override fun speakSlow(text: String): Boolean = speakAtRate(text, 0.7f)
+
+    fun speakAtRate(text: String, rate: Float): Boolean {
+        if (text.isBlank()) return false
+        synchronized(lock) {
+            if (closed || !_isReady.value) return false
+            val current = engine ?: return false
+            val clamped = rate.coerceIn(0.5f, 1.5f)
+            runCatching { current.setSpeechRate(clamped) }
+            val result = runCatching {
+                current.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString()) == TextToSpeech.SUCCESS
+            }.getOrDefault(false)
+            runCatching { current.setSpeechRate(speechRate) }
+            return result
         }
     }
 

@@ -499,3 +499,90 @@ button:disabled { cursor: not-allowed !important; opacity: .48; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+[data-theme="dark"],
+[data-theme="amoled"] {
+  --paper: #161412;
+  --panel: #201d1a;
+  --ink: #f0ebe1;
+  --moss: #7ab090;
+  --moss-deep: #5d9173;
+  --quiet: #a8a095;
+  --rule: #342f2a;
+  --rust: #e27862;
+  color: var(--ink);
+  background: var(--paper);
+}
+[data-theme="amoled"] {
+  --paper: #000000;
+  --panel: #0e0e0e;
+  --rule: #242220;
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] {
+    --paper: #161412;
+    --panel: #201d1a;
+    --ink: #f0ebe1;
+    --moss: #7ab090;
+    --moss-deep: #5d9173;
+    --quiet: #a8a095;
+    --rule: #342f2a;
+    --rust: #e27862;
+    color: var(--ink);
+    background: var(--paper);
+  }
+}
+
+[data-theme="dark"] .topbar,
+[data-theme="amoled"] .topbar,
+[data-theme="dark"] .sidebar,
+[data-theme="amoled"] .sidebar { background: var(--panel); border-color: var(--rule); }
+[data-theme="dark"] .top-search,
+[data-theme="amoled"] .top-search,
+[data-theme="dark"] .searchbox,
+[data-theme="amoled"] .searchbox,
+[data-theme="dark"] .featured-card,
+[data-theme="amoled"] .featured-card,
+[data-theme="dark"] .today-card,
+[data-theme="amoled"] .today-card,
+[data-theme="dark"] .detail-card,
+[data-theme="amoled"] .detail-card,
+[data-theme="dark"] .study-card,
+[data-theme="amoled"] .study-card,
+[data-theme="dark"] .quiz-card,
+[data-theme="amoled"] .quiz-card,
+[data-theme="dark"] .history-panel,
+[data-theme="amoled"] .history-panel,
+[data-theme="dark"] .settings-panel,
+[data-theme="amoled"] .settings-panel,
+[data-theme="dark"] .collection-content,
+[data-theme="amoled"] .collection-content,
+[data-theme="dark"] .word-browser,
+[data-theme="amoled"] .word-browser { background: var(--panel); border-color: var(--rule); color: var(--ink); }
+[data-theme="dark"] h1,
+[data-theme="dark"] h2,
+[data-theme="dark"] h3,
+[data-theme="dark"] .detail-meaning,
+[data-theme="dark"] .word-detail-title,
+[data-theme="amoled"] h1,
+[data-theme="amoled"] h2,
+[data-theme="amoled"] h3,
+[data-theme="amoled"] .detail-meaning,
+[data-theme="amoled"] .word-detail-title { color: var(--ink); }
+
+.cram-pill { display: inline-block; padding: 2px 7px; border-radius: 6px; background: rgba(183, 91, 67, .16); color: var(--rust); font: 9px var(--mono); letter-spacing: .8px; }
+.note-box { display: grid; gap: 6px; margin: 12px 0; padding: 10px; border: 1px solid var(--rule); background: rgba(128,128,128,.04); }
+.note-box textarea,
+.analyzer-input { width: 100%; padding: 8px 10px; border: 1px solid var(--rule); background: transparent; color: var(--ink); font: 12px/1.5 inherit; resize: vertical; }
+.typed-quiz-box { display: grid; gap: 8px; margin-top: 10px; }
+.typed-quiz-box input { width: 100%; padding: 11px 12px; border: 1px solid var(--rule); background: transparent; color: var(--ink); font-size: 14px; }
+.forecast-chart { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 96px; margin-top: 12px; }
+.forecast-bar-col { display: grid; justify-items: center; gap: 4px; height: 100%; align-content: end; }
+.forecast-bar-track { width: 100%; height: 52px; display: flex; align-items: end; background: rgba(128,128,128,.12); border-radius: 4px; overflow: hidden; }
+.forecast-bar-fill { width: 100%; background: var(--moss); border-radius: 4px; min-height: 3px; }
+.mastery-list { display: grid; gap: 10px; margin-top: 12px; }
+.mastery-row { display: grid; gap: 4px; font-size: 11px; }
+.mastery-head { display: flex; justify-content: space-between; }
+.trouble-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.trouble-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border: 1px solid var(--rule); background: transparent; cursor: pointer; font-size: 11px; }
+.kana-quiz-card { margin-bottom: 18px; padding: 18px; border: 1px solid var(--rule); background: var(--panel); display: grid; gap: 10px; }

@@ -33,10 +33,14 @@ data class KanjiFilter(
     val grade: Int? = null,
     val strokeCount: Int? = null,
     val radical: Int? = null,
+    val radicals: Set<Int> = emptySet(),
     val savedOnly: Boolean = false,
     val dueOnly: Boolean = false,
     val studyRating: StudyRatingFilter? = null,
-)
+) {
+    val effectiveRadicals: Set<Int>
+        get() = if (radical != null) radicals + radical else radicals
+}
 
 enum class StudySequenceFamily(
     val title: String,
@@ -112,6 +116,18 @@ enum class StudySequenceFamily(
             "${levelLabel(level)} - $descriptor"
         }
         else -> levelLabel(level)
+    }
+
+    fun shortDeckTitle(level: Int): String = when (this) {
+        JLPT, JLPT_REVISED -> when (level) {
+            5 -> "Beginner"
+            4 -> "Basic"
+            3 -> "Intermediate"
+            2 -> "Advanced"
+            1 -> "Expert"
+            else -> deckTitle(level)
+        }
+        else -> deckTitle(level)
     }
 }
 
@@ -204,3 +220,10 @@ data class OutlierSummary(
 )
 
 data class OutlierCharacterSummary(val id: Long, val name: String, val viewBox: String, val paths: List<String>)
+
+data class ComponentKanjiCandidate(
+    val summary: KanjiSummary,
+    val onReadings: List<String>,
+    val radicalCodes: Set<Int>,
+    val decomposition: String,
+)

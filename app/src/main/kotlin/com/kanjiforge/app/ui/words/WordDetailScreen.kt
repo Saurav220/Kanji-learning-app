@@ -2,6 +2,7 @@ package com.kanjiforge.app.ui.words
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,25 +19,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +55,8 @@ import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.domain.ReviewType
 import com.kanjiforge.app.domain.StudyCatalog
 import com.kanjiforge.app.domain.WordDetailState
+import com.kanjiforge.app.domain.displayLabel
+import com.kanjiforge.app.domain.formatInterval
 import com.kanjiforge.app.ui.components.CollectionPickerButton
 import com.kanjiforge.app.ui.components.EmptyMessage
 import com.kanjiforge.app.ui.components.ForgeCard
@@ -120,6 +131,24 @@ class WordDetailViewModel(
             studyCatalog.saveNote(ReviewType.WORD, id.toString(), text)
         }
     }
+
+    fun setSuspended(suspended: Boolean) {
+        viewModelScope.launch {
+            studyCatalog.setSuspended(ReviewType.WORD, id.toString(), suspended)
+        }
+    }
+
+    fun buryUntilTomorrow() {
+        viewModelScope.launch {
+            studyCatalog.buryUntilTomorrow(ReviewType.WORD, id.toString())
+        }
+    }
+
+    fun resetProgress() {
+        viewModelScope.launch {
+            studyCatalog.resetReview(ReviewType.WORD, id.toString())
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -133,6 +162,7 @@ fun WordDetailScreen(
     val snackbarHostState = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
     val colors = KanjiForgeTheme.colors
+    var confirmReset by remember { mutableStateOf(false) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -333,6 +363,103 @@ fun WordDetailScreen(
                     }
                 }
                 item {
+                    val isSuspended = current.cardState?.suspended == true
+                    val isBuried = current.cardState?.isBuried(System.currentTimeMillis()) == true
+                    val rev = current.review
+                    ForgeCard {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionLabel("Study status")
+                            if (isSuspended || isBuried) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (isSuspended) {
+                                        MetaPill(
+                                            text = "Suspended",
+                                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    }
+                                    if (isBuried) {
+                                        MetaPill(
+                                            text = "Buried until tomorrow",
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+                            if (rev == null) {
+                                Text(
+                                    "Not studied yet in Word Quiz or Word Flashcards.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Reviews", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(rev.repetitions.toString(), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Interval", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(formatInterval(rev.intervalDays), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Last rating", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(rev.lastRating.displayLabel(), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TICK)
+                                        viewModel.setSuspended(!isSuspended)
+                                        scope.launch {
+                                            snackbarHostState?.showSnackbar(
+                                                if (isSuspended) "Word unsuspended" else "Word suspended from reviews",
+                                                duration = SnackbarDuration.Short,
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 42.dp),
+                                ) {
+                                    Text(if (isSuspended) "Unsuspend" else "Suspend")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TICK)
+                                        viewModel.buryUntilTomorrow()
+                                        scope.launch {
+                                            snackbarHostState?.showSnackbar("Word buried until tomorrow", duration = SnackbarDuration.Short)
+                                        }
+                                    },
+                                    enabled = !isSuspended,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 42.dp),
+                                ) {
+                                    Text("Bury 1d")
+                                }
+                                if (rev != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptics(KanjiHaptic.TICK)
+                                            confirmReset = true
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.heightIn(min = 42.dp),
+                                    ) {
+                                        Text("Reset")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
                     PersonalNoteCard(
                         note = current.note,
                         placeholder = "Write a memory cue or usage note for this word…",
@@ -352,5 +479,32 @@ fun WordDetailScreen(
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Reset word review progress?") },
+            text = {
+                Text(
+                    "Clear FSRS-5 scheduling history for this word? Your bookmark and note will be kept.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.resetProgress()
+                        confirmReset = false
+                    },
+                ) {
+                    Text("Reset")
+                }
+            },
+        )
     }
 }

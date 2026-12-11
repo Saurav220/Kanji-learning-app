@@ -5,12 +5,16 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.withTransaction
 import com.kanjiforge.app.domain.BackupPayload
 import com.kanjiforge.app.domain.CardDirection
+import com.kanjiforge.app.domain.CardState
+import com.kanjiforge.app.domain.ConfusionPair
 import com.kanjiforge.app.domain.FavoriteRecord
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.Rating
@@ -56,6 +60,12 @@ class StudyRepository(
     private val reminderHourKey = intPreferencesKey("reminder_hour")
     private val reminderMinuteKey = intPreferencesKey("reminder_minute")
     private val guidedStrokeCheckKey = booleanPreferencesKey("guided_stroke_check")
+    private val showFuriganaKey = booleanPreferencesKey("show_furigana")
+    private val speechRateKey = floatPreferencesKey("speech_rate")
+    private val brushStyleKey = booleanPreferencesKey("brush_style")
+    private val smartDistractorsKey = booleanPreferencesKey("smart_distractors")
+    private val vacationModeKey = booleanPreferencesKey("vacation_mode")
+    private val vacationStartedAtKey = longPreferencesKey("vacation_started_at")
 
     override val preferences: Flow<StudyPreferences> = context.studyPreferences.data.map(::readPreferences)
 
@@ -72,6 +82,14 @@ class StudyRepository(
     }
 
     override val notes: Flow<List<UserNote>> = dao.observeNotes().map { rows ->
+        rows.map { it.toModel() }
+    }
+
+    override val cardStates: Flow<List<CardState>> = dao.observeCardStates().map { rows ->
+        rows.map { it.toModel() }
+    }
+
+    override val confusionPairs: Flow<List<ConfusionPair>> = dao.observeConfusionPairs(30).map { rows ->
         rows.map { it.toModel() }
     }
 
@@ -98,6 +116,9 @@ class StudyRepository(
 
     override fun observeNote(type: ReviewType, id: String): Flow<String?> =
         dao.observeNote(type.name.lowercase(), id).map { it?.text }
+
+    override fun observeCardState(type: ReviewType, id: String): Flow<CardState?> =
+        dao.observeCardState(type.name.lowercase(), id).map { it?.toModel() }
 
     override suspend fun getSetItems(setId: String): List<StudySetMember> =
         dao.setItems(setId).map { it.toModel() }
@@ -138,6 +159,101 @@ class StudyRepository(
             }
         }
         onDataChanged()
+    }
+
+    override suspend fun resetReview(type: ReviewType, id: String) {
+        dao.deleteReview(type.name.lowercase(), id)
+        onDataChanged()
+    }
+
+    override suspend fun setSuspended(type: ReviewType, id: String, suspended: Boolean, now: Long?) {
+        val kind = type.name.lowercase()
+        val timestamp = now ?: clock.millis()
+        database.withTransaction {
+            val existing = dao.findCardState(kind, id)
+            val buried = existing?.buriedUntil ?: 0L
+            if (!suspended && buried <= timestamp) {
+                dao.deleteCardState(kind, id)
+            } else {
+                dao.saveCardState(
+                    CardStateEntity(
+                        type = kind,
+                        itemId = id,
+                        suspended = suspended,
+                        buriedUntil = buried,
+                        updatedAt = timestamp,
+                    ),
+                )
+            }
+        }
+        onDataChanged()
+    }
+
+    override suspend fun buryUntil(type: ReviewType, id: String, untilEpochMs: Long, now: Long?) {
+        val kind = type.name.lowercase()
+        val timestamp = now ?: clock.millis()
+        database.withTransaction {
+            val existing = dao.findCardState(kind, id)
+            val suspended = existing?.suspended ?: false
+            if (!suspended && untilEpochMs <= timestamp) {
+                dao.deleteCardState(kind, id)
+            } else {
+                dao.saveCardState(
+                    CardStateEntity(
+                        type = kind,
+                        itemId = id,
+                        suspended = suspended,
+                        buriedUntil = untilEpochMs,
+                        updatedAt = timestamp,
+                    ),
+                )
+            }
+        }
+        onDataChanged()
+    }
+
+    override suspend fun recordConfusion(targetChar: String, confusedChar: String, now: Long?) {
+        val target = targetChar.trim()
+        val confused = confusedChar.trim()
+        if (target.isEmpty() || confused.isEmpty() || target == confused) return
+        val timestamp = now ?: clock.millis()
+        database.withTransaction {
+            val existing = dao.findConfusionPair(target, confused)
+            dao.saveConfusionPair(
+                ConfusionPairEntity(
+                    targetChar = target,
+                    confusedChar = confused,
+                    count = (existing?.count ?: 0) + 1,
+                    lastConfusedAt = timestamp,
+                ),
+            )
+        }
+    }
+
+    override suspend fun clearConfusions() {
+        dao.clearConfusionPairs()
+    }
+
+    override suspend fun setVacationMode(enabled: Boolean, now: Long?) {
+        val timestamp = now ?: clock.millis()
+        val current = preferences.first()
+        if (enabled == current.vacationMode) return
+        if (enabled) {
+            updatePreferences { it.copy(vacationMode = true, vacationStartedAt = timestamp) }
+        } else {
+            val deltaMs = if (current.vacationStartedAt > 0L) {
+                (timestamp - current.vacationStartedAt).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            if (deltaMs > 0L) {
+                database.withTransaction {
+                    dao.shiftAllReviewDueDates(deltaMs)
+                }
+            }
+            updatePreferences { it.copy(vacationMode = false, vacationStartedAt = 0L) }
+            onDataChanged()
+        }
     }
 
     override suspend fun saveNote(type: ReviewType, id: String, text: String, now: Long?) {
@@ -239,6 +355,12 @@ class StudyRepository(
             settings[reminderHourKey] = updated.reminderHour.coerceIn(0, 23)
             settings[reminderMinuteKey] = updated.reminderMinute.coerceIn(0, 59)
             settings[guidedStrokeCheckKey] = updated.guidedStrokeCheck
+            settings[showFuriganaKey] = updated.showFurigana
+            settings[speechRateKey] = updated.speechRate.coerceIn(0.5f, 1.5f)
+            settings[brushStyleKey] = updated.brushStyle
+            settings[smartDistractorsKey] = updated.smartDistractors
+            settings[vacationModeKey] = updated.vacationMode
+            settings[vacationStartedAtKey] = updated.vacationStartedAt.coerceAtLeast(0L)
         }
     }
 
@@ -255,6 +377,10 @@ class StudyRepository(
             val noteRows = dao.allNotes()
                 .filter { it.text.isNotBlank() }
                 .associate { "${it.type.lowercase()}:${it.itemId}" to it.text }
+            val suspendedRows = dao.allCardStates()
+                .filter { it.suspended }
+                .map { "${it.type.lowercase()}:${it.itemId}" }
+                .distinct()
             BackupPayload(
                 favorites = saved.filter { it.type == "kanji" }.map { it.itemId }.distinct(),
                 favoriteWords = saved.filter { it.type == "word" }.mapNotNull { it.itemId.toLongOrNull() }.distinct(),
@@ -272,6 +398,7 @@ class StudyRepository(
                 sessions = dao.allSessions().take(200).map { it.toModel() },
                 preferences = prefs,
                 notes = noteRows,
+                suspended = suspendedRows,
             )
         }
     }
@@ -309,6 +436,23 @@ class StudyRepository(
                 if (parts.size == 2 && parts[1].isNotBlank() && text.isNotBlank()) {
                     val type = if (parts[0].equals("word", ignoreCase = true)) "word" else "kanji"
                     dao.saveNote(UserNoteEntity(type, parts[1], text.trim(), now))
+                }
+            }
+            val existingCardStates = dao.allCardStates().associateBy { "${it.type}:${it.itemId}" }
+            value.suspended.forEach { key ->
+                val parts = key.split(":", limit = 2)
+                if (parts.size == 2 && parts[1].isNotBlank()) {
+                    val type = if (parts[0].equals("word", ignoreCase = true)) "word" else "kanji"
+                    val existing = existingCardStates["$type:${parts[1]}"]
+                    dao.saveCardState(
+                        CardStateEntity(
+                            type = type,
+                            itemId = parts[1],
+                            suspended = true,
+                            buriedUntil = existing?.buriedUntil ?: 0L,
+                            updatedAt = now,
+                        ),
+                    )
                 }
             }
             val sessionRows = (dao.allSessions().map { it.toModel() } + value.sessions)
@@ -349,8 +493,29 @@ class StudyRepository(
             reminderHour = (values[reminderHourKey] ?: 20).coerceIn(0, 23),
             reminderMinute = (values[reminderMinuteKey] ?: 0).coerceIn(0, 59),
             guidedStrokeCheck = values[guidedStrokeCheckKey] ?: true,
+            showFurigana = values[showFuriganaKey] ?: true,
+            speechRate = (values[speechRateKey] ?: 1.0f).coerceIn(0.5f, 1.5f),
+            brushStyle = values[brushStyleKey] ?: true,
+            smartDistractors = values[smartDistractorsKey] ?: true,
+            vacationMode = values[vacationModeKey] ?: false,
+            vacationStartedAt = (values[vacationStartedAtKey] ?: 0L).coerceAtLeast(0L),
         )
     }
+
+    private fun ConfusionPairEntity.toModel() = ConfusionPair(
+        targetChar = targetChar,
+        confusedChar = confusedChar,
+        count = count,
+        lastConfusedAt = lastConfusedAt,
+    )
+
+    private fun CardStateEntity.toModel() = CardState(
+        type = if (type.equals("word", ignoreCase = true)) ReviewType.WORD else ReviewType.KANJI,
+        id = itemId,
+        suspended = suspended,
+        buriedUntil = buriedUntil,
+        updatedAt = updatedAt,
+    )
 
     private fun UserNoteEntity.toModel() = UserNote(
         type = if (type.equals("word", ignoreCase = true)) ReviewType.WORD else ReviewType.KANJI,

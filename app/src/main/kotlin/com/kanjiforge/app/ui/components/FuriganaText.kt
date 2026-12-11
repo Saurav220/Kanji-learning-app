@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -18,6 +19,8 @@ import com.kanjiforge.app.domain.FuriganaSegment
 import com.kanjiforge.app.domain.formatFuriganaPlain
 import com.kanjiforge.app.domain.parseFurigana
 
+val LocalShowFurigana = staticCompositionLocalOf { true }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FuriganaText(
@@ -26,7 +29,7 @@ fun FuriganaText(
     style: TextStyle = LocalTextStyle.current,
     color: Color = Color.Unspecified,
     readingColor: Color = MaterialTheme.colorScheme.primary,
-    showReadings: Boolean = true,
+    showReadings: Boolean = LocalShowFurigana.current,
 ) {
     if (!showReadings) {
         val plain = remember(rawText) { formatFuriganaPlain(rawText) }

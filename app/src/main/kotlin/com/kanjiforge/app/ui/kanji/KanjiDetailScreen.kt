@@ -1,6 +1,7 @@
 package com.kanjiforge.app.ui.kanji
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,11 +26,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Gesture
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -42,14 +45,17 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,10 +64,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.kanjiforge.app.data.reference.model.KanjiSummary
 import com.kanjiforge.app.domain.KanjiDetailState
+import com.kanjiforge.app.domain.KanjiFamilyAnalysis
+import com.kanjiforge.app.domain.KanjiMasteryTier
 import com.kanjiforge.app.domain.ReviewType
 import com.kanjiforge.app.domain.SessionMode
+import com.kanjiforge.app.domain.StrokeMatchFeedback
+import com.kanjiforge.app.domain.StrokeMatcher
+import com.kanjiforge.app.domain.StrokePoint
 import com.kanjiforge.app.domain.StudyCatalog
+import com.kanjiforge.app.domain.SvgPathSampler
 import com.kanjiforge.app.domain.displayLabel
 import com.kanjiforge.app.domain.extractKanjiCharacters
 import com.kanjiforge.app.domain.formatInterval
@@ -71,7 +84,9 @@ import com.kanjiforge.app.ui.components.EmptyMessage
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.FuriganaText
 import com.kanjiforge.app.ui.components.JapaneseSpeechButton
+import com.kanjiforge.app.ui.components.KanjiDrawingPad
 import com.kanjiforge.app.ui.components.KanjiHaptic
+import com.kanjiforge.app.ui.components.LocalShowFurigana
 import com.kanjiforge.app.ui.components.LocalSnackbarHostState
 import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.PersonalNoteCard
@@ -145,6 +160,24 @@ class KanjiDetailViewModel(
             studyCatalog.saveNote(ReviewType.KANJI, character, text)
         }
     }
+
+    fun setSuspended(character: String, suspended: Boolean) {
+        viewModelScope.launch {
+            studyCatalog.setSuspended(ReviewType.KANJI, character, suspended)
+        }
+    }
+
+    fun buryUntilTomorrow(character: String) {
+        viewModelScope.launch {
+            studyCatalog.buryUntilTomorrow(ReviewType.KANJI, character)
+        }
+    }
+
+    fun resetProgress(character: String) {
+        viewModelScope.launch {
+            studyCatalog.resetReview(ReviewType.KANJI, character)
+        }
+    }
 }
 
 @Composable
@@ -156,7 +189,10 @@ fun KanjiDetailScreen(
     onOpenKanji: (Int) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var showSentenceReadings by remember { mutableStateOf(true) }
+    val globalFurigana = LocalShowFurigana.current
+    var showSentenceReadings by remember(globalFurigana) { mutableStateOf(globalFurigana) }
+    var compareTarget by remember { mutableStateOf<KanjiSummary?>(null) }
+    var confirmResetChar by remember { mutableStateOf<String?>(null) }
 
     when (val current = uiState.content) {
         KanjiDetailState.Loading -> {
@@ -213,12 +249,45 @@ fun KanjiDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             StrokeOrderCard(code = viewModel.code, strokePaths = current.detail.strokePaths)
-                            GuidedStudyCard(current = current)
+                            ScratchpadPracticeCard(code = viewModel.code, strokePaths = current.detail.strokePaths)
+                            GuidedStudyCard(
+                                current = current,
+                                onToggleSuspend = {
+                                    val suspended = current.cardState?.suspended == true
+                                    viewModel.setSuspended(current.detail.summary.character, !suspended)
+                                },
+                                onBury = { viewModel.buryUntilTomorrow(current.detail.summary.character) },
+                                onRequestReset = { confirmResetChar = current.detail.summary.character },
+                            )
                             PersonalNoteCard(
                                 note = current.note,
                                 placeholder = "Write a mnemonic or study note for ${current.detail.summary.character}…",
                                 onSaveNote = { text -> viewModel.saveNote(current.detail.summary.character, text) },
+                                scaffoldText = current.familyAnalysis?.mnemonicScaffold,
                             )
+                            val family = current.familyAnalysis
+                            if (family != null && family.phoneticFamily.isNotEmpty()) {
+                                PhoneticFamilyCard(
+                                    family = family,
+                                    onOpenKanji = onOpenKanji,
+                                )
+                            }
+                            if (family != null && family.buildsInto.isNotEmpty()) {
+                                BuildsIntoCard(
+                                    family = family,
+                                    onOpenKanji = onOpenKanji,
+                                )
+                            }
+                            if (current.similarKanji.isNotEmpty()) {
+                                SimilarKanjiCard(
+                                    similar = current.similarKanji,
+                                    onOpenKanji = onOpenKanji,
+                                    onCompare = { compareTarget = it },
+                                )
+                            }
+                            if (current.outlierEntries.isNotEmpty()) {
+                                OutlierEtymologyCard(entries = current.outlierEntries)
+                            }
                             RadicalsCard(
                                 current = current,
                                 onOpenRadical = onOpenRadical,
@@ -263,13 +332,54 @@ fun KanjiDetailScreen(
                             )
                         }
                         item { StrokeOrderCard(code = viewModel.code, strokePaths = current.detail.strokePaths) }
-                        item { GuidedStudyCard(current = current) }
+                        item { ScratchpadPracticeCard(code = viewModel.code, strokePaths = current.detail.strokePaths) }
+                        item {
+                            GuidedStudyCard(
+                                current = current,
+                                onToggleSuspend = {
+                                    val suspended = current.cardState?.suspended == true
+                                    viewModel.setSuspended(current.detail.summary.character, !suspended)
+                                },
+                                onBury = { viewModel.buryUntilTomorrow(current.detail.summary.character) },
+                                onRequestReset = { confirmResetChar = current.detail.summary.character },
+                            )
+                        }
                         item {
                             PersonalNoteCard(
                                 note = current.note,
                                 placeholder = "Write a mnemonic or study note for ${current.detail.summary.character}…",
                                 onSaveNote = { text -> viewModel.saveNote(current.detail.summary.character, text) },
+                                scaffoldText = current.familyAnalysis?.mnemonicScaffold,
                             )
+                        }
+                        val family = current.familyAnalysis
+                        if (family != null && family.phoneticFamily.isNotEmpty()) {
+                            item {
+                                PhoneticFamilyCard(
+                                    family = family,
+                                    onOpenKanji = onOpenKanji,
+                                )
+                            }
+                        }
+                        if (family != null && family.buildsInto.isNotEmpty()) {
+                            item {
+                                BuildsIntoCard(
+                                    family = family,
+                                    onOpenKanji = onOpenKanji,
+                                )
+                            }
+                        }
+                        if (current.similarKanji.isNotEmpty()) {
+                            item {
+                                SimilarKanjiCard(
+                                    similar = current.similarKanji,
+                                    onOpenKanji = onOpenKanji,
+                                    onCompare = { compareTarget = it },
+                                )
+                            }
+                        }
+                        if (current.outlierEntries.isNotEmpty()) {
+                            item { OutlierEtymologyCard(entries = current.outlierEntries) }
                         }
                         if (current.detail.radicals.isNotEmpty() || current.detail.decomposition.isNotBlank()) {
                             item {
@@ -297,7 +407,48 @@ fun KanjiDetailScreen(
                     }
                 }
             }
+
+            val other = compareTarget
+            if (other != null) {
+                CompareKanjiDialog(
+                    primary = current.detail.summary,
+                    other = other,
+                    onOpenOther = {
+                        compareTarget = null
+                        onOpenKanji(other.code)
+                    },
+                    onDismiss = { compareTarget = null },
+                )
+            }
         }
+    }
+
+    val resetChar = confirmResetChar
+    if (resetChar != null) {
+        AlertDialog(
+            onDismissRequest = { confirmResetChar = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Reset review progress?") },
+            text = {
+                Text(
+                    "Clear FSRS-5 history, interval, and lapses for $resetChar? Your saved bookmark and note will be kept.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmResetChar = null }) { Text("Cancel") }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.resetProgress(resetChar)
+                        confirmResetChar = null
+                    },
+                ) {
+                    Text("Reset")
+                }
+            },
+        )
     }
 }
 
@@ -504,7 +655,151 @@ private fun StrokeOrderCard(code: Int, strokePaths: List<String>) {
 }
 
 @Composable
-private fun GuidedStudyCard(current: KanjiDetailState.Ready) {
+private fun ScratchpadPracticeCard(code: Int, strokePaths: List<String>) {
+    var expanded by remember(code) { mutableStateOf(false) }
+    var showGhostGuide by remember(code) { mutableStateOf(true) }
+    var paths by remember(code) { mutableStateOf<List<List<Offset>>>(emptyList()) }
+    var strokeHint by remember(code) { mutableStateOf<String?>(null) }
+    val haptics = rememberKanjiHaptics()
+
+    val sampledExpected = remember(strokePaths) {
+        strokePaths.map { SvgPathSampler.samplePath(it) }
+    }
+
+    ForgeCard {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    SectionLabel("Practice scratchpad")
+                    Text(
+                        "Draw freely on the canvas while inspecting stroke paths.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        haptics(KanjiHaptic.TAP)
+                        expanded = !expanded
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 42.dp),
+                ) {
+                    Text(if (expanded) "Hide pad" else "Open pad")
+                }
+            }
+
+            if (expanded) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (strokePaths.isNotEmpty()) {
+                        FilterChip(
+                            selected = showGhostGuide,
+                            onClick = {
+                                haptics(KanjiHaptic.TICK)
+                                showGhostGuide = !showGhostGuide
+                            },
+                            label = { Text(if (showGhostGuide) "Guide on" else "Guide off") },
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = {
+                            if (paths.isNotEmpty()) {
+                                haptics(KanjiHaptic.TICK)
+                                paths = paths.dropLast(1)
+                                strokeHint = null
+                            }
+                        },
+                        enabled = paths.isNotEmpty(),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "Undo stroke", modifier = Modifier.size(16.dp))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            paths = emptyList()
+                            strokeHint = null
+                        },
+                        enabled = paths.isNotEmpty(),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) {
+                        Text("Clear")
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth().aspectRatio(1f),
+                    ) {
+                        if (showGhostGuide && strokePaths.isNotEmpty()) {
+                            StrokePathCanvas(
+                                paths = strokePaths,
+                                modifier = Modifier.fillMaxSize(),
+                                showGuide = true,
+                                activeCount = 0,
+                            )
+                        }
+                        KanjiDrawingPad(
+                            paths = paths,
+                            onPathsChange = { updated ->
+                                paths = updated
+                                val lastIdx = updated.lastIndex
+                                if (lastIdx >= 0 && lastIdx < sampledExpected.size) {
+                                    val drawnPts = updated[lastIdx].map { StrokePoint(it.x, it.y) }
+                                    val eval = StrokeMatcher.evaluateStroke(drawnPts, sampledExpected[lastIdx])
+                                    strokeHint = when (eval.feedback) {
+                                        StrokeMatchFeedback.MATCHED -> "Stroke ${lastIdx + 1}/${sampledExpected.size}: Good"
+                                        StrokeMatchFeedback.WRONG_DIRECTION -> "Stroke ${lastIdx + 1}: Check stroke direction"
+                                        StrokeMatchFeedback.MISMATCH -> "Stroke ${lastIdx + 1}: Check placement/shape"
+                                    }
+                                } else {
+                                    strokeHint = null
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            drawBackground = !showGhostGuide || strokePaths.isEmpty(),
+                        )
+                    }
+                }
+                strokeHint?.let { msg ->
+                    Text(
+                        msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuidedStudyCard(
+    current: KanjiDetailState.Ready,
+    onToggleSuspend: () -> Unit,
+    onBury: () -> Unit,
+    onRequestReset: () -> Unit,
+) {
+    val haptics = rememberKanjiHaptics()
+    val snackbarHostState = LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    val isSuspended = current.cardState?.suspended == true
+    val isBuried = current.cardState?.isBuried(System.currentTimeMillis()) == true
+
     ForgeCard {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val review = current.review
@@ -516,6 +811,24 @@ private fun GuidedStudyCard(current: KanjiDetailState.Ready) {
                     }
                 },
             )
+            if (isSuspended || isBuried) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isSuspended) {
+                        MetaPill(
+                            text = "Suspended",
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                    if (isBuried) {
+                        MetaPill(
+                            text = "Buried until tomorrow",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
             if (review == null) {
                 Text(
                     "Not studied yet · this character is new to your review history.",
@@ -576,8 +889,322 @@ private fun GuidedStudyCard(current: KanjiDetailState.Ready) {
                     }
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        haptics(KanjiHaptic.TICK)
+                        onToggleSuspend()
+                        scope.launch {
+                            snackbarHostState?.showSnackbar(
+                                if (isSuspended) "Card unsuspended" else "Card suspended from reviews",
+                                duration = SnackbarDuration.Short,
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 42.dp),
+                ) {
+                    Text(if (isSuspended) "Unsuspend" else "Suspend")
+                }
+                OutlinedButton(
+                    onClick = {
+                        haptics(KanjiHaptic.TICK)
+                        onBury()
+                        scope.launch {
+                            snackbarHostState?.showSnackbar("Buried until tomorrow", duration = SnackbarDuration.Short)
+                        }
+                    },
+                    enabled = !isSuspended,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 42.dp),
+                ) {
+                    Text("Bury 1d")
+                }
+                if (review != null) {
+                    OutlinedButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            onRequestReset()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.heightIn(min = 42.dp),
+                    ) {
+                        Text("Reset")
+                    }
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun SimilarKanjiCard(
+    similar: List<KanjiSummary>,
+    onOpenKanji: (Int) -> Unit,
+    onCompare: (KanjiSummary) -> Unit,
+) {
+    val haptics = rememberKanjiHaptics()
+    ForgeCard {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionLabel("Look-alike kanji", badge = similar.size.toString())
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                similar.forEach { item ->
+                    ForgeCard(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            onCompare(item)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                item.character,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontFamily = FontFamily.Serif,
+                            )
+                            Text(
+                                item.meaning.take(12),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            TextButton(
+                                onClick = { onOpenKanji(item.code) },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                            ) {
+                                Text("Open", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneticFamilyCard(
+    family: KanjiFamilyAnalysis,
+    onOpenKanji: (Int) -> Unit,
+) {
+    val haptics = rememberKanjiHaptics()
+    val colors = KanjiForgeTheme.colors
+    ForgeCard {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionLabel(
+                title = "Phonetic sound family",
+                badge = family.phoneticGroupReading ?: family.phoneticFamily.size.toString(),
+            )
+            Text(
+                "Kanji sharing both structure and on-yomi reading (${family.phoneticGroupReading.orEmpty()}).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                family.phoneticFamily.forEach { member ->
+                    val tierColor = when (member.masteryTier) {
+                        KanjiMasteryTier.MATURE -> colors.ratingGood
+                        KanjiMasteryTier.YOUNG -> colors.modeWritingAccent
+                        KanjiMasteryTier.LEARNING -> colors.modeQuizAccent
+                        KanjiMasteryTier.TROUBLE -> MaterialTheme.colorScheme.error
+                        else -> null
+                    }
+                    ForgeCard(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            onOpenKanji(member.summary.code)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        borderColor = tierColor?.copy(alpha = 0.6f) ?: colors.cardBorder,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                member.summary.character,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontFamily = FontFamily.Serif,
+                            )
+                            Text(
+                                member.summary.meaning.take(12),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BuildsIntoCard(
+    family: KanjiFamilyAnalysis,
+    onOpenKanji: (Int) -> Unit,
+) {
+    val haptics = rememberKanjiHaptics()
+    val colors = KanjiForgeTheme.colors
+    ForgeCard {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionLabel("Builds into", badge = family.buildsInto.size.toString())
+            Text(
+                "Compound kanji that incorporate this character or radical.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                family.buildsInto.forEach { member ->
+                    val tierColor = when (member.masteryTier) {
+                        KanjiMasteryTier.MATURE -> colors.ratingGood
+                        KanjiMasteryTier.YOUNG -> colors.modeWritingAccent
+                        KanjiMasteryTier.LEARNING -> colors.modeQuizAccent
+                        KanjiMasteryTier.TROUBLE -> MaterialTheme.colorScheme.error
+                        else -> null
+                    }
+                    ForgeCard(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            onOpenKanji(member.summary.code)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        borderColor = tierColor?.copy(alpha = 0.6f) ?: colors.cardBorder,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                member.summary.character,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontFamily = FontFamily.Serif,
+                            )
+                            Text(
+                                member.summary.meaning.take(12),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutlierEtymologyCard(entries: List<com.kanjiforge.app.data.reference.model.OutlierSummary>) {
+    ForgeCard {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionLabel("Etymology (Outlier)", badge = entries.size.toString())
+            entries.forEachIndexed { idx, entry ->
+                if (idx > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(entry.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        if (entry.keyConcept) {
+                            MetaPill(text = "Key concept")
+                        }
+                        if (entry.ancientForm.isNotBlank()) {
+                            MetaPill(text = entry.ancientForm)
+                        }
+                    }
+                    if (entry.text.isNotBlank()) {
+                        Text(
+                            entry.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompareKanjiDialog(
+    primary: KanjiSummary,
+    other: KanjiSummary,
+    onOpenOther: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("Compare look-alike kanji") },
+        text = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                listOf(primary, other).forEach { item ->
+                    ForgeCard(modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                item.character,
+                                fontSize = 48.sp,
+                                fontFamily = FontFamily.Serif,
+                            )
+                            Text(
+                                item.meaning.ifBlank { "—" },
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                listOfNotNull(
+                                    item.jlpt?.let { "N$it" },
+                                    item.strokeCount?.let { "$it st" },
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+        confirmButton = {
+            Button(onClick = onOpenOther) {
+                Text("Open ${other.character}")
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

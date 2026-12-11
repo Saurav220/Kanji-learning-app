@@ -27,8 +27,9 @@ class NavigationChromeTest {
             assertEquals(spec, route.toSpec())
             assertNull(route.quizPrompt)
 
-            val focusedRoute = StudySessionRoute.from(SessionMode.QUIZ, spec, QuizPrompt.READING)
+            val focusedRoute = StudySessionRoute.from(SessionMode.QUIZ, spec, QuizPrompt.READING, cramMode = true)
             assertEquals(QuizPrompt.READING, focusedRoute.quizPrompt)
+            assertTrue(focusedRoute.cramMode)
             assertEquals(spec, focusedRoute.toSpec())
 
             val cardRoute = StudySessionRoute.from(SessionMode.CARDS, spec, QuizPrompt.READING)
@@ -51,6 +52,7 @@ class NavigationChromeTest {
         assertEquals(AppRouteKey.KANA_LIBRARY, drawerSelectionFor(AppRouteKey.KANA_LIBRARY))
         assertEquals(AppRouteKey.RADICALS_LIBRARY, drawerSelectionFor(AppRouteKey.RADICALS_LIBRARY))
         assertEquals(AppRouteKey.OUTLIER_LIBRARY, drawerSelectionFor(AppRouteKey.OUTLIER_LIBRARY))
+        assertEquals(AppRouteKey.TEXT_ANALYZER, drawerSelectionFor(AppRouteKey.TEXT_ANALYZER))
         assertEquals(AppRouteKey.STUDY_SEQUENCES, drawerSelectionFor(AppRouteKey.STUDY_LEVELS))
         assertEquals(AppRouteKey.STUDY_SEQUENCES, drawerSelectionFor(AppRouteKey.STUDY_SETS))
         assertEquals(AppRouteKey.COLLECTIONS, drawerSelectionFor(AppRouteKey.COLLECTION_DETAIL))
@@ -67,6 +69,9 @@ class NavigationChromeTest {
             AppRouteKey.KANA_LIBRARY,
             AppRouteKey.RADICALS_LIBRARY,
             AppRouteKey.OUTLIER_LIBRARY,
+            AppRouteKey.TEXT_ANALYZER,
+            AppRouteKey.SENTENCE_READER,
+            AppRouteKey.KANJI_WALL,
             AppRouteKey.PROGRESS,
             AppRouteKey.SETTINGS,
         )
@@ -84,6 +89,7 @@ class NavigationChromeTest {
             AppRouteKey.STUDY_SESSION,
             AppRouteKey.COLLECTION_DETAIL,
             AppRouteKey.KANA_PRACTICE,
+            AppRouteKey.AUDIO_COMMUTE,
         )
         childRoutes.forEach { key ->
             assertFalse("Expected no bottom nav on $key", resolveChrome(key).showBottomNav)

@@ -151,6 +151,7 @@ fun StrokePathCanvas(
     animateActiveStroke: Boolean = true,
     showStrokeNumbers: Boolean = true,
     hintStrokeIndex: Int? = null,
+    showStartDotsOnly: Boolean = false,
 ) {
     val parsed = remember(paths) {
         paths.mapNotNull { runCatching { PathParser.createPathFromPathData(it) }.getOrNull() }
@@ -256,6 +257,22 @@ fun StrokePathCanvas(
 
         if (showGuide) {
             parsed.forEach { native.drawPath(it, guidePaint) }
+        } else if (showStartDotsOnly) {
+            parsed.forEachIndexed { idx, p ->
+                pathMeasure.setPath(p, false)
+                if (pathMeasure.length > 0f && pathMeasure.getPosTan(0f, startPoint, null)) {
+                    native.drawCircle(startPoint[0], startPoint[1], 3.2f, guidePaint)
+                    if (idx == activeCount) {
+                        native.drawCircle(startPoint[0], startPoint[1], 4.4f, numberCirclePaint)
+                        native.drawText(
+                            (idx + 1).toString(),
+                            startPoint[0],
+                            startPoint[1] + 2.0f,
+                            numberTextPaint,
+                        )
+                    }
+                }
+            }
         }
         val count = clampedActive
         for (i in 0 until (count - 1).coerceAtLeast(0)) {

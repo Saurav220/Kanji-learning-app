@@ -35,6 +35,7 @@ class BackupManagerTest {
         sourceStore.finishSession(SessionRecord("s1", SessionMode.CARDS, 100L, 200L, 5, 4))
         sourceStore.saveNote(ReviewType.KANJI, "日", "Sun mnemonic")
         sourceStore.saveNote(ReviewType.WORD, "42", "Word cue")
+        sourceStore.setSuspended(ReviewType.KANJI, "木", true)
         sourceStore.updatePreferences {
             StudyPreferences(
                 dailyNew = 20,
@@ -49,6 +50,10 @@ class BackupManagerTest {
                 reminderHour = 18,
                 reminderMinute = 30,
                 guidedStrokeCheck = false,
+                showFurigana = false,
+                speechRate = 0.7f,
+                brushStyle = false,
+                smartDistractors = false,
             )
         }
 
@@ -66,6 +71,7 @@ class BackupManagerTest {
         assertEquals(1, targetStore._reviews.first().size)
         assertEquals("Sun mnemonic", targetStore.observeNote(ReviewType.KANJI, "日").first())
         assertEquals("Word cue", targetStore.observeNote(ReviewType.WORD, "42").first())
+        assertTrue(targetStore._cardStates.first().any { it.type == ReviewType.KANJI && it.id == "木" && it.suspended })
         assertEquals(20, targetStore._preferences.first().dailyNew)
         assertEquals(QuizPrompt.WORD, targetStore._preferences.first().quizPrompt)
         assertTrue(targetStore._preferences.first().autoPlayAudio)
@@ -76,6 +82,10 @@ class BackupManagerTest {
         assertEquals(18, targetStore._preferences.first().reminderHour)
         assertEquals(30, targetStore._preferences.first().reminderMinute)
         assertFalse(targetStore._preferences.first().guidedStrokeCheck)
+        assertFalse(targetStore._preferences.first().showFurigana)
+        assertEquals(0.7f, targetStore._preferences.first().speechRate, 1e-4f)
+        assertFalse(targetStore._preferences.first().brushStyle)
+        assertFalse(targetStore._preferences.first().smartDistractors)
     }
 
     @Test
@@ -129,6 +139,7 @@ class BackupManagerTest {
         assertEquals(QuizPrompt.MEANING, store._preferences.first().quizPrompt)
         assertFalse(store._preferences.first().repeatWrongAnswers)
         assertFalse(store._preferences.first().amoledDark)
+        assertTrue(store._preferences.first().smartDistractors)
     }
 
     @Test

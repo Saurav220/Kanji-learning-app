@@ -2,10 +2,13 @@ package com.kanjiforge.app.ui.navigation
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
@@ -23,7 +26,11 @@ import com.kanjiforge.app.domain.SessionSpec
 import kotlinx.serialization.Serializable
 
 @Serializable data object TodayRoute
-@Serializable data class KanjiListRoute(val initialGrade: Int? = null, val initialRadical: Int? = null)
+@Serializable data class KanjiListRoute(
+    val initialGrade: Int? = null,
+    val initialRadical: Int? = null,
+    val savedOnly: Boolean = false,
+)
 @Serializable data class KanjiDetailRoute(val code: Int)
 @Serializable data object WordListRoute
 @Serializable data class WordDetailRoute(val id: Long)
@@ -35,6 +42,7 @@ import kotlinx.serialization.Serializable
     val sourceName: String = "JLPT",
     val studyModeName: String = "QUIZ_MEANING",
     val setId: String? = null,
+    val cramMode: Boolean = false,
 )
 @Serializable data object StudySequencesRoute
 @Serializable data class StudyLevelsRoute(val familyName: String) {
@@ -66,6 +74,7 @@ data class StudySessionRoute(
     val offset: Int? = null,
     val batchSize: Int? = null,
     val quizPromptName: String? = null,
+    val cramMode: Boolean = false,
 ) {
     val mode: SessionMode
         get() = runCatching { SessionMode.valueOf(modeName) }.getOrDefault(SessionMode.CARDS)
@@ -97,6 +106,7 @@ data class StudySessionRoute(
             mode: SessionMode,
             spec: SessionSpec,
             quizPrompt: QuizPrompt? = null,
+            cramMode: Boolean = false,
         ): StudySessionRoute {
             val promptName = if (mode == SessionMode.QUIZ) quizPrompt?.name else null
             return when (spec) {
@@ -104,23 +114,27 @@ data class StudySessionRoute(
                     modeName = mode.name,
                     specKind = SPEC_DAILY,
                     quizPromptName = promptName,
+                    cramMode = cramMode,
                 )
                 SessionSpec.TroubleKanji -> StudySessionRoute(
                     modeName = mode.name,
                     specKind = SPEC_TROUBLE,
                     quizPromptName = promptName,
+                    cramMode = cramMode,
                 )
                 is SessionSpec.SingleKanji -> StudySessionRoute(
                     modeName = mode.name,
                     specKind = SPEC_SINGLE,
                     code = spec.code,
                     quizPromptName = promptName,
+                    cramMode = cramMode,
                 )
                 is SessionSpec.Collection -> StudySessionRoute(
                     modeName = mode.name,
                     specKind = SPEC_COLLECTION,
                     setId = spec.setId,
                     quizPromptName = promptName,
+                    cramMode = cramMode,
                 )
                 is SessionSpec.SequenceSet -> StudySessionRoute(
                     modeName = mode.name,
@@ -130,6 +144,7 @@ data class StudySessionRoute(
                     offset = spec.offset,
                     batchSize = spec.batchSize,
                     quizPromptName = promptName,
+                    cramMode = cramMode,
                 )
             }
         }
@@ -146,8 +161,26 @@ data class StudySessionRoute(
 )
 @Serializable data object RadicalsLibraryRoute
 @Serializable data object OutlierLibraryRoute
+@Serializable data class TextAnalyzerRoute(val initialText: String = "")
+@Serializable data object SentenceReaderRoute
+@Serializable data object KanjiWallRoute
+@Serializable data class AudioCommuteRoute(val sourceName: String = "KANJI")
 @Serializable data object ProgressRoute
 @Serializable data object SettingsRoute
+
+object LaunchTargets {
+    const val ACTION_DAILY_REVIEW = "com.kanjiforge.app.ACTION_DAILY_REVIEW"
+    const val ACTION_KANJI_SEARCH = "com.kanjiforge.app.ACTION_KANJI_SEARCH"
+    const val ACTION_DUE_WORDS = "com.kanjiforge.app.ACTION_DUE_WORDS"
+    const val ACTION_TEXT_ANALYZER = "com.kanjiforge.app.ACTION_TEXT_ANALYZER"
+}
+
+sealed interface ExternalLaunchRequest {
+    data object DailyReview : ExternalLaunchRequest
+    data object KanjiSearch : ExternalLaunchRequest
+    data object DueWords : ExternalLaunchRequest
+    data class TextAnalyzer(val text: String) : ExternalLaunchRequest
+}
 
 enum class AppRouteKey {
     TODAY,
@@ -167,6 +200,10 @@ enum class AppRouteKey {
     KANA_PRACTICE,
     RADICALS_LIBRARY,
     OUTLIER_LIBRARY,
+    TEXT_ANALYZER,
+    SENTENCE_READER,
+    KANJI_WALL,
+    AUDIO_COMMUTE,
     PROGRESS,
     SETTINGS,
 }
@@ -213,10 +250,13 @@ val drawerDestinations: List<DrawerDestination> = listOf(
     DrawerDestination(AppRouteKey.STUDY_SEQUENCES, "Study", Icons.Outlined.School, StudySequencesRoute, DrawerSection.STUDY),
     DrawerDestination(AppRouteKey.KANJI_LIST, "Kanji", Icons.Outlined.GridView, KanjiListRoute(), DrawerSection.STUDY),
     DrawerDestination(AppRouteKey.WORD_LIST, "Words", Icons.AutoMirrored.Outlined.MenuBook, WordListRoute, DrawerSection.STUDY),
+    DrawerDestination(AppRouteKey.SENTENCE_READER, "Sentence reader", Icons.Outlined.AutoStories, SentenceReaderRoute, DrawerSection.STUDY),
     DrawerDestination(AppRouteKey.COLLECTIONS, "Saved sets", Icons.Outlined.Bookmarks, CollectionsRoute, DrawerSection.REFERENCE),
+    DrawerDestination(AppRouteKey.TEXT_ANALYZER, "Text analyzer", Icons.AutoMirrored.Outlined.Article, TextAnalyzerRoute(), DrawerSection.REFERENCE),
     DrawerDestination(AppRouteKey.KANA_LIBRARY, "Kana charts", Icons.Outlined.TextFields, KanaLibraryRoute, DrawerSection.REFERENCE),
     DrawerDestination(AppRouteKey.RADICALS_LIBRARY, "Radicals", Icons.Outlined.Tune, RadicalsLibraryRoute, DrawerSection.REFERENCE),
     DrawerDestination(AppRouteKey.OUTLIER_LIBRARY, "Outlier reference", Icons.Outlined.TravelExplore, OutlierLibraryRoute, DrawerSection.REFERENCE),
+    DrawerDestination(AppRouteKey.KANJI_WALL, "Kanji wall", Icons.Outlined.Apps, KanjiWallRoute, DrawerSection.APP),
     DrawerDestination(AppRouteKey.PROGRESS, "Progress", Icons.Outlined.Insights, ProgressRoute, DrawerSection.APP),
     DrawerDestination(AppRouteKey.SETTINGS, "Settings", Icons.Outlined.Settings, SettingsRoute, DrawerSection.APP),
 )
@@ -239,6 +279,10 @@ fun resolveChrome(routeKey: AppRouteKey): TopBarConfig = when (routeKey) {
     AppRouteKey.KANA_PRACTICE -> TopBarConfig("Kana practice", isTopLevel = false, showSettings = false, showSearchFab = false, showBottomNav = false)
     AppRouteKey.RADICALS_LIBRARY -> TopBarConfig("Radicals", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
     AppRouteKey.OUTLIER_LIBRARY -> TopBarConfig("Outlier reference", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
+    AppRouteKey.TEXT_ANALYZER -> TopBarConfig("Text analyzer", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
+    AppRouteKey.SENTENCE_READER -> TopBarConfig("Sentence reader", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
+    AppRouteKey.KANJI_WALL -> TopBarConfig("Kanji wall", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
+    AppRouteKey.AUDIO_COMMUTE -> TopBarConfig("Audio commute", isTopLevel = false, showSettings = false, showSearchFab = false, showBottomNav = false)
     AppRouteKey.PROGRESS -> TopBarConfig("Progress", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
     AppRouteKey.SETTINGS -> TopBarConfig("Settings", isTopLevel = true, showSettings = false, showSearchFab = false, showBottomNav = true)
 }
@@ -265,5 +309,9 @@ fun drawerSelectionFor(routeKey: AppRouteKey): AppRouteKey = when (routeKey) {
     AppRouteKey.KANA_LIBRARY, AppRouteKey.KANA_PRACTICE -> AppRouteKey.KANA_LIBRARY
     AppRouteKey.RADICALS_LIBRARY -> AppRouteKey.RADICALS_LIBRARY
     AppRouteKey.OUTLIER_LIBRARY -> AppRouteKey.OUTLIER_LIBRARY
+    AppRouteKey.TEXT_ANALYZER -> AppRouteKey.TEXT_ANALYZER
+    AppRouteKey.SENTENCE_READER -> AppRouteKey.SENTENCE_READER
+    AppRouteKey.KANJI_WALL -> AppRouteKey.KANJI_WALL
+    AppRouteKey.AUDIO_COMMUTE -> AppRouteKey.TODAY
     AppRouteKey.SETTINGS -> AppRouteKey.SETTINGS
 }

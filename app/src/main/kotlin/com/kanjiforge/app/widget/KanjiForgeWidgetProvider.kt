@@ -10,6 +10,7 @@ import android.widget.RemoteViews
 import com.kanjiforge.app.MainActivity
 import com.kanjiforge.app.R
 import com.kanjiforge.app.data.user.AppDatabase
+import com.kanjiforge.app.ui.navigation.LaunchTargets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -77,15 +78,28 @@ class KanjiForgeWidgetProvider : AppWidgetProvider() {
                 "$reviewedToday reviewed today",
             )
             val openIntent = Intent(context, MainActivity::class.java).apply {
+                action = LaunchTargets.ACTION_DAILY_REVIEW
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             val pendingIntent = PendingIntent.getActivity(
                 context,
-                0,
+                101,
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+
+            val wordsIntent = Intent(context, MainActivity::class.java).apply {
+                action = LaunchTargets.ACTION_DUE_WORDS
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val wordsPendingIntent = PendingIntent.getActivity(
+                context,
+                102,
+                wordsIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.widget_words_action, wordsPendingIntent)
             return views
         }
     }
