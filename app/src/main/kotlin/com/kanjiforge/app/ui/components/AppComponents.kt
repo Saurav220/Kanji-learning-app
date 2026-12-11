@@ -26,13 +26,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +65,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kanjiforge.app.domain.Rating
+import com.kanjiforge.app.domain.displayLabel
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 
 @Composable
@@ -611,5 +623,181 @@ fun EmptyMessage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+@Composable
+fun RatingButtons(
+    enabled: Boolean,
+    showHeader: Boolean = true,
+    previews: Map<Rating, String> = emptyMap(),
+    suggestedRating: Rating? = null,
+    onRate: (Rating) -> Unit,
+) {
+    val haptics = rememberKanjiHaptics()
+    val themeColors = KanjiForgeTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showHeader) {
+            Text(
+                "Rate your recall",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Rating.entries.forEach { rating ->
+                val accent = when (rating) {
+                    Rating.AGAIN -> themeColors.ratingAgain
+                    Rating.HARD -> themeColors.ratingHard
+                    Rating.GOOD -> themeColors.ratingGood
+                    Rating.EASY -> themeColors.ratingEasy
+                }
+                val isSuggested = suggestedRating == rating
+                val preview = previews[rating]
+                OutlinedButton(
+                    onClick = {
+                        haptics(if (rating == Rating.AGAIN) KanjiHaptic.REJECT else KanjiHaptic.CONFIRM)
+                        onRate(rating)
+                    },
+                    enabled = enabled,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        width = if (isSuggested) 1.75.dp else 0.75.dp,
+                        color = accent.copy(alpha = if (!enabled) 0.2f else if (isSuggested) 0.95f else 0.45f),
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = accent.copy(alpha = if (!enabled) 0.03f else if (isSuggested) 0.16f else 0.08f),
+                        contentColor = accent,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            rating.displayLabel(),
+                            maxLines = 1,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        if (!preview.isNullOrBlank()) {
+                            Text(
+                                preview,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PersonalNoteCard(
+    note: String,
+    placeholder: String,
+    onSaveNote: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = rememberKanjiHaptics()
+    var editing by remember(note) { mutableStateOf(false) }
+    var draft by remember(note) { mutableStateOf(note) }
+
+    ForgeCard(modifier = modifier) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SectionLabel(
+                title = "Personal note",
+                trailing = {
+                    if (!editing) {
+                        TextButton(
+                            onClick = {
+                                haptics(KanjiHaptic.TAP)
+                                draft = note
+                                editing = true
+                            },
+                        ) {
+                            Text(if (note.isBlank()) "Add note" else "Edit")
+                        }
+                    }
+                },
+            )
+            if (editing) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(placeholder) },
+                    minLines = 2,
+                    maxLines = 5,
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (note.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics(KanjiHaptic.TAP)
+                                draft = ""
+                                editing = false
+                                onSaveNote("")
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 44.dp),
+                        ) {
+                            Text("Clear", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            draft = note
+                            editing = false
+                        },
+                    ) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = {
+                            haptics(KanjiHaptic.CONFIRM)
+                            editing = false
+                            onSaveNote(draft)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("Save")
+                    }
+                }
+            } else if (note.isBlank()) {
+                Text(
+                    "Save a mnemonic, nuance, or personal reminder.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    note,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
     }
 }

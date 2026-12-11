@@ -148,4 +148,83 @@ class StudyCatalogTest {
         assertFalse("1-char ASCII queries must bypass 2-gram FTS", SqliteReferenceCatalog.wordSearchUsesFts("a"))
         assertTrue("2+ char queries should use FTS", SqliteReferenceCatalog.wordSearchUsesFts("日本"))
     }
+
+    @Test
+    fun progressObserveAndDetailNotes_computeStreaksForecastMasteryTroubleAndContainedKanji() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val dayMs = 86_400_000L
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        val studyCatalog = StudyCatalog(catalog, store, clock, tickIntervalMs = 0L)
+
+        val d1 = KanjiDetail(
+            KanjiSummary(0x65E5, "日", "day", 4, 5, 1, 1), "", listOf("ニチ"), emptyList(), emptyList(),
+            "", emptyList(), emptyList(), "", null, "", emptyList(), emptyList(), emptyList(),
+        )
+        val d2 = KanjiDetail(
+            KanjiSummary(0x672C, "本", "book", 5, 5, 1, 2), "", listOf("ホン"), emptyList(), emptyList(),
+            "", emptyList(), emptyList(), "", null, "", emptyList(), emptyList(), emptyList(),
+        )
+        catalog.addKanji(d1)
+        catalog.addKanji(d2)
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 5] = listOf(d1.summary, d2.summary)
+        catalog.wordsById[10L] = WordSummary(10L, listOf("日本"), listOf("にほん"), listOf("nihon"), listOf("Japan"), listOf("n"), 5, true, "", "")
+
+        store._reviews.value = listOf(
+            ReviewRecord(
+                type = ReviewType.KANJI,
+                id = "日",
+                repetitions = 4,
+                intervalDays = 25.0,
+                dueAt = clock.millis() + 2 * dayMs,
+                lastReviewedAt = clock.millis(),
+                firstReviewedAt = clock.millis() - 30 * dayMs,
+                lastRating = Rating.GOOD,
+                stability = 25.0,
+                difficulty = 4.0,
+                lapses = 0,
+            ),
+            ReviewRecord(
+                type = ReviewType.KANJI,
+                id = "本",
+                repetitions = 0,
+                intervalDays = 1.0,
+                dueAt = clock.millis() - 1000L,
+                lastReviewedAt = clock.millis() - dayMs,
+                firstReviewedAt = clock.millis() - 2 * dayMs,
+                lastRating = Rating.AGAIN,
+                stability = 1.0,
+                difficulty = 8.2,
+                lapses = 2,
+            ),
+        )
+        store._sessions.value = listOf(
+            SessionRecord("s1", SessionMode.CARDS, clock.millis() - 2 * dayMs, clock.millis() - 2 * dayMs, 5, 5),
+            SessionRecord("s2", SessionMode.CARDS, clock.millis() - dayMs, clock.millis() - dayMs, 5, 4),
+            SessionRecord("s3", SessionMode.CARDS, clock.millis(), clock.millis(), 3, 3),
+        )
+
+        val progressStates = studyCatalog.observeProgress().take(2).toList()
+        val progress = progressStates[1] as ProgressState.Ready
+        assertEquals(3, progress.currentStreakDays)
+        assertEquals(3, progress.longestStreakDays)
+        assertEquals(7, progress.forecastNext7Days.size)
+        assertTrue(progress.forecastNext7Days.sumOf { it.dueCount } >= 1)
+        assertEquals(1, progress.jlptMastery.size)
+        assertEquals(2, progress.jlptMastery.first().studied)
+        assertEquals(1, progress.jlptMastery.first().mature)
+        assertEquals(1, progress.troubleKanjiCount)
+        assertEquals("本", progress.troubleKanji.first().character)
+
+        studyCatalog.saveNote(ReviewType.KANJI, "日", "Sun mnemonic")
+        studyCatalog.saveNote(ReviewType.WORD, "10", "Country name")
+
+        val kanjiDetail = studyCatalog.observeKanjiDetail(0x65E5).take(2).toList()[1] as KanjiDetailState.Ready
+        assertEquals("Sun mnemonic", kanjiDetail.note)
+        assertTrue((kanjiDetail.retrievabilityPercent ?: 0) in 90..100)
+
+        val wordDetail = studyCatalog.observeWordDetail(10L).take(2).toList()[1] as WordDetailState.Ready
+        assertEquals("Country name", wordDetail.note)
+        assertEquals(listOf("日", "本"), wordDetail.containedKanji.map { it.character })
+    }
 }

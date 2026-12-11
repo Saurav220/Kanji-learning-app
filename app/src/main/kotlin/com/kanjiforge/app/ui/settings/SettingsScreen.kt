@@ -1,7 +1,11 @@
 package com.kanjiforge.app.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,7 +56,9 @@ import com.kanjiforge.app.domain.CardDirection
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.StudyPreferences
 import com.kanjiforge.app.domain.StudyStore
+import com.kanjiforge.app.domain.ThemeMode
 import com.kanjiforge.app.domain.displayLabel
+import com.kanjiforge.app.reminders.StudyReminderScheduler
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalSnackbarHostState
@@ -163,6 +169,15 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
             viewModel.importBackup { context.contentResolver.openInputStream(uri) }
         }
     }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            val updated = preferences.copy(reminderEnabled = true)
+            viewModel.updatePreferences { it.copy(reminderEnabled = true) }
+            StudyReminderScheduler.sync(context, updated)
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -175,13 +190,27 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
         )
 
         ForgeCard {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionLabel("Appearance")
-                PreferenceSwitch(
-                    title = "True black (AMOLED)",
-                    description = "Use pure black backgrounds to save power on OLED displays.",
-                    checked = preferences.amoledDark,
-                ) { checked -> viewModel.updatePreferences { it.copy(amoledDark = checked) } }
+                Text("Theme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = preferences.effectiveThemeMode == mode,
+                            onClick = {
+                                haptics(KanjiHaptic.TICK)
+                                viewModel.updatePreferences {
+                                    it.copy(
+                                        themeMode = mode,
+                                        amoledDark = mode == ThemeMode.AMOLED,
+                                    )
+                                }
+                            },
+                            colors = chipColors,
+                            label = { Text(mode.displayLabel()) },
+                        )
+                    }
+                }
             }
         }
 
@@ -274,6 +303,75 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
                     description = "Use the Japanese voice installed on this Android device.",
                     checked = preferences.autoPlayAudio,
                 ) { checked -> viewModel.updatePreferences { it.copy(autoPlayAudio = checked) } }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                PreferenceSwitch(
+                    title = "Guided stroke check",
+                    description = "Check stroke order and direction offline during writing practice.",
+                    checked = preferences.guidedStrokeCheck,
+                ) { checked -> viewModel.updatePreferences { it.copy(guidedStrokeCheck = checked) } }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text("Target retention (FSRS-5)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0.85 to "85%", 0.90 to "90%", 0.95 to "95%").forEach { (value, label) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(preferences.desiredRetention - value) < 0.01,
+                            onClick = {
+                                haptics(KanjiHaptic.TICK)
+                                viewModel.updatePreferences { it.copy(desiredRetention = value) }
+                            },
+                            colors = chipColors,
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+        }
+
+        ForgeCard {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionLabel("Daily reminder")
+                PreferenceSwitch(
+                    title = "Offline review reminder",
+                    description = "Notify locally when kanji or words are due. No network required.",
+                    checked = preferences.reminderEnabled,
+                ) { checked ->
+                    if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            return@PreferenceSwitch
+                        }
+                    }
+                    val updated = preferences.copy(reminderEnabled = checked)
+                    viewModel.updatePreferences { it.copy(reminderEnabled = checked) }
+                    StudyReminderScheduler.sync(context, updated)
+                }
+                if (preferences.reminderEnabled) {
+                    Text("Reminder time", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(8 to 0, 12 to 0, 18 to 0, 20 to 0, 21 to 30).forEach { (hour, minute) ->
+                            val label = "%02d:%02d".format(java.util.Locale.US, hour, minute)
+                            FilterChip(
+                                selected = preferences.reminderHour == hour && preferences.reminderMinute == minute,
+                                onClick = {
+                                    haptics(KanjiHaptic.TICK)
+                                    val updated = preferences.copy(reminderHour = hour, reminderMinute = minute)
+                                    viewModel.updatePreferences { it.copy(reminderHour = hour, reminderMinute = minute) }
+                                    StudyReminderScheduler.sync(context, updated)
+                                },
+                                colors = chipColors,
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
             }
         }
 

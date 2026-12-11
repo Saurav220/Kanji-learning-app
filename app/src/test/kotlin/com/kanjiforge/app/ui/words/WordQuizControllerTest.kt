@@ -228,4 +228,98 @@ class WordQuizControllerTest {
         assertEquals(4, active.total)
         assertEquals(1L, active.card.word.id)
     }
+
+    @Test
+    fun wordFlashcardsAndReadingQuiz_supportDueWordsCollectionsAndUndo() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+
+        (1L..5L).forEach { id ->
+            catalog.wordsById[id] = makeWord(id, "単語$id", "たんご$id", "tango$id", "term $id", jlpt = 5)
+        }
+        store._reviews.value = listOf(
+            ReviewRecord(
+                type = ReviewType.WORD,
+                id = "1",
+                repetitions = 1,
+                intervalDays = 1.0,
+                dueAt = clock.millis() - 5_000L,
+                lastReviewedAt = clock.millis() - 100_000L,
+                firstReviewedAt = clock.millis() - 100_000L,
+                lastRating = Rating.GOOD,
+            ),
+            ReviewRecord(
+                type = ReviewType.WORD,
+                id = "2",
+                repetitions = 1,
+                intervalDays = 1.0,
+                dueAt = clock.millis() - 1_000L,
+                lastReviewedAt = clock.millis() - 100_000L,
+                firstReviewedAt = clock.millis() - 100_000L,
+                lastRating = Rating.GOOD,
+            ),
+        )
+
+        val flashcardsController = WordQuizController(
+            level = 5,
+            offset = null,
+            batchSize = 20,
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 5L,
+            scope = this,
+            source = WordSessionSource.DUE_WORDS,
+            studyMode = WordStudyMode.FLASHCARDS,
+        )
+        advanceUntilIdle()
+
+        val fc1 = flashcardsController.state.value as WordQuizUiState.Active
+        assertEquals(2, fc1.total)
+        assertEquals(WordStudyMode.FLASHCARDS, fc1.studyMode)
+        assertEquals(4, fc1.card.ratingPreviews.size)
+        assertFalse(fc1.card.revealed)
+
+        flashcardsController.reveal()
+        assertTrue((flashcardsController.state.value as WordQuizUiState.Active).card.revealed)
+
+        flashcardsController.rate(Rating.EASY)
+        advanceUntilIdle()
+
+        val fc2 = flashcardsController.state.value as WordQuizUiState.Active
+        assertEquals(1, fc2.index)
+        assertTrue(fc2.canUndo)
+        assertEquals(Rating.EASY, store._reviews.value.first { it.id == "1" }.lastRating)
+
+        flashcardsController.undoLastRating()
+        advanceUntilIdle()
+
+        val restored = flashcardsController.state.value as WordQuizUiState.Active
+        assertEquals(0, restored.index)
+        assertEquals(Rating.GOOD, store._reviews.value.first { it.id == "1" }.lastRating)
+
+        // Collection word reading quiz
+        val setId = store.createSet("Vocab", emptyList(), listOf(3L, 4L))
+        val readingController = WordQuizController(
+            level = 5,
+            offset = null,
+            batchSize = 10,
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 7L,
+            scope = this,
+            source = WordSessionSource.COLLECTION,
+            studyMode = WordStudyMode.QUIZ_READING,
+            setId = setId,
+        )
+        advanceUntilIdle()
+
+        val rq = readingController.state.value as WordQuizUiState.Active
+        assertEquals(2, rq.total)
+        assertEquals("たんご3", rq.card.correctAnswer)
+        assertTrue(rq.card.options.size == 4)
+        assertTrue("たんご3" in rq.card.options)
+    }
 }

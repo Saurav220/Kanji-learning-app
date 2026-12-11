@@ -42,3 +42,11 @@ data class SessionEntity(
     val total: Int,
     val correct: Int,
 )
+
+@Entity(tableName = "user_notes", primaryKeys = ["type", "itemId"])
+data class UserNoteEntity(
+    val type: String,
+    val itemId: String,
+    val text: String,
+    val updatedAt: Long,
+)

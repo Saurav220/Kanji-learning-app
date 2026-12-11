@@ -90,6 +90,10 @@ import com.kanjiforge.app.ui.kanji.KanjiListScreen
 import com.kanjiforge.app.ui.kanji.KanjiListViewModel
 import com.kanjiforge.app.ui.library.KanaLibraryScreen
 import com.kanjiforge.app.ui.library.KanaLibraryViewModel
+import com.kanjiforge.app.ui.library.KanaPracticeMode
+import com.kanjiforge.app.ui.library.KanaPracticeScreen
+import com.kanjiforge.app.ui.library.KanaPracticeViewModel
+import com.kanjiforge.app.ui.library.KanaScriptFilter
 import com.kanjiforge.app.ui.library.OutlierLibraryScreen
 import com.kanjiforge.app.ui.library.OutlierLibraryViewModel
 import com.kanjiforge.app.ui.library.RadicalsLibraryScreen
@@ -121,8 +125,10 @@ import com.kanjiforge.app.ui.words.WordListScreen
 import com.kanjiforge.app.ui.words.WordListViewModel
 import com.kanjiforge.app.ui.words.WordQuizScreen
 import com.kanjiforge.app.ui.words.WordQuizViewModel
+import com.kanjiforge.app.ui.words.WordSessionSource
 import com.kanjiforge.app.ui.words.WordSetsScreen
 import com.kanjiforge.app.ui.words.WordSetsViewModel
+import com.kanjiforge.app.ui.words.WordStudyMode
 import kotlinx.coroutines.launch
 
 @Composable
@@ -447,6 +453,7 @@ private fun AppShell(
                             AppRouteKey.TODAY -> 1040.dp
                             AppRouteKey.STUDY_SESSION,
                             AppRouteKey.WORD_QUIZ,
+                            AppRouteKey.KANA_PRACTICE,
                             -> 880.dp
                             AppRouteKey.KANJI_DETAIL,
                             AppRouteKey.KANJI_LIST,
@@ -490,13 +497,25 @@ private fun AppShell(
                             onProgress = {
                                 navController.navigate(ProgressRoute) { launchSingleTop = true }
                             },
+                            onReviewDueWords = {
+                                navController.navigate(
+                                    WordQuizRoute(
+                                        sourceName = WordSessionSource.DUE_WORDS.name,
+                                        studyModeName = WordStudyMode.FLASHCARDS.name,
+                                        batchSize = 20,
+                                    ),
+                                )
+                            },
+                            onWordDecks = {
+                                navigateToTopLevel(WordListRoute)
+                            },
                         )
                     }
 
                     composable<KanjiListRoute> { entry ->
                         val route = entry.toRoute<KanjiListRoute>()
-                        val vm = rememberVm("kanji-list-${route.initialGrade}") {
-                            KanjiListViewModel(route.initialGrade, studyCatalog, reference)
+                        val vm = rememberVm("kanji-list-${route.initialGrade}-${route.initialRadical}") {
+                            KanjiListViewModel(route.initialGrade, studyCatalog, reference, route.initialRadical)
                         }
                         KanjiListScreen(vm) { code ->
                             navController.navigate(KanjiDetailRoute(code))
@@ -514,6 +533,12 @@ private fun AppShell(
                                 navController.navigate(StudySessionRoute.from(mode, SessionSpec.SingleKanji(selectedCode)))
                             },
                             onWord = { wordId -> navController.navigate(WordDetailRoute(wordId)) },
+                            onOpenRadical = { radicalCode ->
+                                navController.navigate(KanjiListRoute(initialRadical = radicalCode))
+                            },
+                            onOpenKanji = { kanjiCode ->
+                                navController.navigate(KanjiDetailRoute(kanjiCode))
+                            },
                         )
                     }
 
@@ -533,18 +558,38 @@ private fun AppShell(
                         }
                         WordSetsScreen(
                             viewModel = vm,
-                            onQuizNextTen = { level ->
-                                navController.navigate(WordQuizRoute(level = level, offset = null, batchSize = 10))
+                            onQuizNextTen = { level, mode ->
+                                navController.navigate(
+                                    WordQuizRoute(
+                                        level = level,
+                                        offset = null,
+                                        batchSize = 10,
+                                        sourceName = WordSessionSource.JLPT.name,
+                                        studyModeName = mode.name,
+                                    ),
+                                )
                             },
-                            onStartSet = { level, offset, batchSize ->
-                                navController.navigate(WordQuizRoute(level = level, offset = offset, batchSize = batchSize))
+                            onStartSet = { level, offset, batchSize, mode ->
+                                navController.navigate(
+                                    WordQuizRoute(
+                                        level = level,
+                                        offset = offset,
+                                        batchSize = batchSize,
+                                        sourceName = WordSessionSource.JLPT.name,
+                                        studyModeName = mode.name,
+                                    ),
+                                )
                             },
                         )
                     }
 
                     composable<WordQuizRoute> { entry ->
                         val route = entry.toRoute<WordQuizRoute>()
-                        val vm = rememberVm("word-quiz-${route.level}-${route.offset}-${route.batchSize}") {
+                        val source = runCatching { WordSessionSource.valueOf(route.sourceName) }
+                            .getOrDefault(WordSessionSource.JLPT)
+                        val studyMode = runCatching { WordStudyMode.valueOf(route.studyModeName) }
+                            .getOrDefault(WordStudyMode.QUIZ_MEANING)
+                        val vm = rememberVm("word-quiz-${route.sourceName}-${route.studyModeName}-${route.setId}-${route.level}-${route.offset}-${route.batchSize}") {
                             WordQuizViewModel(
                                 level = route.level,
                                 offset = route.offset,
@@ -553,6 +598,9 @@ private fun AppShell(
                                 store = container.studyStore,
                                 clock = container.clock,
                                 applicationScope = container.applicationScope,
+                                source = source,
+                                studyMode = studyMode,
+                                setId = route.setId,
                             )
                         }
                         WordQuizScreen(
@@ -567,7 +615,10 @@ private fun AppShell(
                         val vm = rememberVm("word-detail-${route.id}") {
                             WordDetailViewModel(route.id, studyCatalog)
                         }
-                        WordDetailScreen(vm)
+                        WordDetailScreen(
+                            viewModel = vm,
+                            onOpenKanji = { code -> navController.navigate(KanjiDetailRoute(code)) },
+                        )
                     }
 
                     composable<StudySequencesRoute> {
@@ -649,6 +700,15 @@ private fun AppShell(
                             onStartStudy = { mode, quizFocus, setId ->
                                 launchSession(mode, SessionSpec.Collection(setId), quizFocus)
                             },
+                            onStartWordStudy = { wordMode, setId ->
+                                navController.navigate(
+                                    WordQuizRoute(
+                                        sourceName = WordSessionSource.COLLECTION.name,
+                                        studyModeName = wordMode.name,
+                                        setId = setId,
+                                    ),
+                                )
+                            },
                             onOpenKanji = { code -> navController.navigate(KanjiDetailRoute(code)) },
                             onOpenWord = { wordId -> navController.navigate(WordDetailRoute(wordId)) },
                             onDeleted = { navController.popBackStack() },
@@ -657,12 +717,52 @@ private fun AppShell(
 
                     composable<KanaLibraryRoute> {
                         val vm = rememberVm("library-kana") { KanaLibraryViewModel(reference) }
-                        KanaLibraryScreen(vm)
+                        KanaLibraryScreen(
+                            viewModel = vm,
+                            onStartPractice = { scriptFilter, mode, includeDakuten ->
+                                navController.navigate(
+                                    KanaPracticeRoute(
+                                        scriptName = scriptFilter.name,
+                                        modeName = mode.name,
+                                        includeDakuten = includeDakuten,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+
+                    composable<KanaPracticeRoute> { entry ->
+                        val route = entry.toRoute<KanaPracticeRoute>()
+                        val scriptFilter = runCatching { KanaScriptFilter.valueOf(route.scriptName) }
+                            .getOrDefault(KanaScriptFilter.HIRAGANA)
+                        val mode = runCatching { KanaPracticeMode.valueOf(route.modeName) }
+                            .getOrDefault(KanaPracticeMode.QUIZ)
+                        val vm = rememberVm("kana-practice-${route.scriptName}-${route.modeName}-${route.includeDakuten}") {
+                            KanaPracticeViewModel(
+                                scriptFilter = scriptFilter,
+                                mode = mode,
+                                includeDakuten = route.includeDakuten,
+                                catalog = reference,
+                                store = container.studyStore,
+                                clock = container.clock,
+                                applicationScope = container.applicationScope,
+                            )
+                        }
+                        KanaPracticeScreen(
+                            viewModel = vm,
+                            registerExitHandler = { handler -> sessionExitHandler = handler },
+                            onExit = { navController.popBackStack() },
+                        )
                     }
 
                     composable<RadicalsLibraryRoute> {
                         val vm = rememberVm("library-radicals") { RadicalsLibraryViewModel(reference) }
-                        RadicalsLibraryScreen(vm)
+                        RadicalsLibraryScreen(
+                            viewModel = vm,
+                            onBrowseRadical = { radicalCode ->
+                                navController.navigate(KanjiListRoute(initialRadical = radicalCode))
+                            },
+                        )
                     }
 
                     composable<OutlierLibraryRoute> {
@@ -672,7 +772,15 @@ private fun AppShell(
 
                     composable<ProgressRoute> {
                         val vm = rememberVm("progress") { ProgressViewModel(studyCatalog) }
-                        ProgressScreen(vm)
+                        ProgressScreen(
+                            viewModel = vm,
+                            onPracticeTroubleKanji = {
+                                launchSession(SessionMode.CARDS, SessionSpec.TroubleKanji)
+                            },
+                            onOpenKanji = { code ->
+                                navController.navigate(KanjiDetailRoute(code))
+                            },
+                        )
                     }
 
                             composable<SettingsRoute> {
@@ -741,6 +849,7 @@ private fun NavDestination.toAppRouteKey(): AppRouteKey = when {
     hasRoute<CollectionsRoute>() -> AppRouteKey.COLLECTIONS
     hasRoute<CollectionDetailRoute>() -> AppRouteKey.COLLECTION_DETAIL
     hasRoute<KanaLibraryRoute>() -> AppRouteKey.KANA_LIBRARY
+    hasRoute<KanaPracticeRoute>() -> AppRouteKey.KANA_PRACTICE
     hasRoute<RadicalsLibraryRoute>() -> AppRouteKey.RADICALS_LIBRARY
     hasRoute<OutlierLibraryRoute>() -> AppRouteKey.OUTLIER_LIBRARY
     hasRoute<ProgressRoute>() -> AppRouteKey.PROGRESS

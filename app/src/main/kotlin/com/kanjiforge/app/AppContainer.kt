@@ -12,6 +12,7 @@ import com.kanjiforge.app.domain.StudyCatalog
 import com.kanjiforge.app.domain.StudyStore
 import com.kanjiforge.app.ui.components.AndroidSpeechSpeaker
 import com.kanjiforge.app.ui.components.SpeechSpeaker
+import com.kanjiforge.app.widget.KanjiForgeWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +34,7 @@ class AppContainer(appContext: Context) {
         database = AppDatabase.get(appContext),
         context = appContext,
         clock = clock,
+        onDataChanged = { KanjiForgeWidgetProvider.requestUpdate(appContext) },
     )
 
     val backupManager: BackupManager = BackupManager(studyStore)

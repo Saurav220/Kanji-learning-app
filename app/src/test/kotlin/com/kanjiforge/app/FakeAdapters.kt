@@ -27,6 +27,7 @@ import com.kanjiforge.app.domain.StudySet
 import com.kanjiforge.app.domain.StudySetMember
 import com.kanjiforge.app.domain.StudySetSummary
 import com.kanjiforge.app.domain.StudyStore
+import com.kanjiforge.app.domain.UserNote
 import com.kanjiforge.app.domain.formatFuriganaPlain
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,12 +110,17 @@ class FakeReferenceCatalog : ReferenceCatalog {
     ): PagedResult<KanjiSummary> {
         val filtered = kanjiList.filter { item ->
             val q = query.trim()
+            val detail = detailsByChar[item.character]
             val matchesQuery = q.isEmpty() || item.character.contains(q) || item.meaning.contains(q, true)
             val matchesJlpt = filters.jlpt == null || item.jlpt == filters.jlpt
             val matchesGrade = filters.grade == null || item.grade == filters.grade
+            val matchesStroke = filters.strokeCount == null || item.strokeCount == filters.strokeCount
+            val matchesRadical = filters.radical == null ||
+                detail?.classicalRadical == filters.radical ||
+                detail?.radicals?.any { it.code == filters.radical } == true
             val matchesSaved = !filters.savedOnly || item.code in savedCodes
             val matchesDue = !filters.dueOnly || item.code in dueCodes
-            matchesQuery && matchesJlpt && matchesGrade && matchesSaved && matchesDue
+            matchesQuery && matchesJlpt && matchesGrade && matchesStroke && matchesRadical && matchesSaved && matchesDue
         }
         val slice = filtered.drop(offset).take(limit + 1)
         return PagedResult(slice.take(limit), slice.size > limit)
@@ -229,6 +235,7 @@ class FakeStudyStore(
     val _favorites = MutableStateFlow<List<FavoriteRecord>>(emptyList())
     val _reviews = MutableStateFlow<List<ReviewRecord>>(emptyList())
     val _sessions = MutableStateFlow<List<SessionRecord>>(emptyList())
+    val _notes = MutableStateFlow<List<UserNote>>(emptyList())
     private val _setDefinitions = MutableStateFlow<List<Pair<String, Pair<String, Long>>>>(emptyList())
     private val _setItems = MutableStateFlow<List<StudySetMember>>(emptyList())
 
@@ -236,6 +243,7 @@ class FakeStudyStore(
     override val favorites: Flow<List<FavoriteRecord>> = _favorites
     override val reviews: Flow<List<ReviewRecord>> = _reviews
     override val sessions: Flow<List<SessionRecord>> = _sessions
+    override val notes: Flow<List<UserNote>> = _notes
     override val sets: Flow<List<StudySetSummary>> =
         combine(_setDefinitions, _setItems) { defs, items ->
             val bySet = items.groupBy { it.setId }
@@ -257,15 +265,34 @@ class FakeStudyStore(
     override fun observeContainingSetIds(type: ReviewType, itemId: String): Flow<Set<String>> =
         _setItems.map { rows -> rows.filter { it.type == type && it.itemId == itemId }.map { it.setId }.toSet() }
 
+    override fun observeNote(type: ReviewType, id: String): Flow<String?> =
+        _notes.map { list -> list.firstOrNull { it.type == type && it.id == id }?.text }
+
     override suspend fun getSetItems(setId: String): List<StudySetMember> =
         _setItems.value.filter { it.setId == setId }.sortedBy { it.position }
 
     override suspend fun recordReview(type: ReviewType, id: String, rating: Rating, now: Long?): ReviewRecord {
         val ts = now ?: clock.millis()
         val existing = _reviews.value.firstOrNull { it.type == type && it.id == id }
-        val updated = scheduler.schedule(existing, rating, ts, type, id)
+        val retention = _preferences.value.desiredRetention.coerceIn(0.70, 0.99)
+        val updated = scheduler.schedule(existing, rating, ts, type, id, desiredRetention = retention)
         _reviews.value = _reviews.value.filterNot { it.type == type && it.id == id } + updated
         return updated
+    }
+
+    override suspend fun restoreReview(type: ReviewType, id: String, record: ReviewRecord?) {
+        val filtered = _reviews.value.filterNot { it.type == type && it.id == id }
+        _reviews.value = if (record == null) filtered else filtered + record.copy(type = type, id = id)
+    }
+
+    override suspend fun saveNote(type: ReviewType, id: String, text: String, now: Long?) {
+        val trimmed = text.trim()
+        val filtered = _notes.value.filterNot { it.type == type && it.id == id }
+        _notes.value = if (trimmed.isEmpty()) {
+            filtered
+        } else {
+            filtered + UserNote(type, id, trimmed, now ?: clock.millis())
+        }
     }
 
     override suspend fun finishSession(session: SessionRecord) {
@@ -343,6 +370,7 @@ class FakeStudyStore(
         reviews = _reviews.value.associateBy { "${it.type.name.lowercase()}:${it.id}" },
         sessions = _sessions.value,
         preferences = _preferences.value,
+        notes = _notes.value.filter { it.text.isNotBlank() }.associate { "${it.type.name.lowercase()}:${it.id}" to it.text },
     )
 
     override suspend fun mergeSnapshot(value: BackupPayload) {
@@ -368,6 +396,13 @@ class FakeStudyStore(
             }
         }
         _reviews.value = byKey.values.toList()
+        value.notes.forEach { (key, text) ->
+            val parts = key.split(":", limit = 2)
+            if (parts.size == 2 && parts[1].isNotBlank() && text.isNotBlank()) {
+                val type = if (parts[0].equals("word", ignoreCase = true)) ReviewType.WORD else ReviewType.KANJI
+                saveNote(type, parts[1], text, now)
+            }
+        }
         _sessions.value = (_sessions.value + value.sessions).distinctBy { it.id }.sortedByDescending { it.finishedAt }.take(200)
         _preferences.value = value.preferences
     }

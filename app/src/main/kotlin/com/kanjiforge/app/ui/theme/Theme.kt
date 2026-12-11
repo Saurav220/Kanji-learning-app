@@ -1,10 +1,12 @@
 package com.kanjiforge.app.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -16,8 +18,43 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kanjiforge.app.domain.ThemeMode
 
 // Warm Japanese Editorial (Washi / Sumi ink + restrained Shu vermilion)
+private val WashiLightColors = lightColorScheme(
+    primary = Color(0xFFB33E28),
+    onPrimary = Color(0xFFFFFBF8),
+    primaryContainer = Color(0xFFF6DCD5),
+    onPrimaryContainer = Color(0xFF4A160C),
+    secondary = Color(0xFF3E6345),
+    onSecondary = Color(0xFFF8FBF8),
+    secondaryContainer = Color(0xFFD9E9DC),
+    onSecondaryContainer = Color(0xFF152918),
+    tertiary = Color(0xFF8C621B),
+    onTertiary = Color(0xFFFFFAF2),
+    tertiaryContainer = Color(0xFFF2E2C4),
+    onTertiaryContainer = Color(0xFF362205),
+    background = Color(0xFFF6F1E7),
+    onBackground = Color(0xFF1F1C18),
+    surface = Color(0xFFFCF8F0),
+    onSurface = Color(0xFF1F1C18),
+    surfaceVariant = Color(0xFFEDE6D8),
+    onSurfaceVariant = Color(0xFF5D554C),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF8F3E9),
+    surfaceContainer = Color(0xFFFCF8F0),
+    surfaceContainerHigh = Color(0xFFF0E9DB),
+    surfaceContainerHighest = Color(0xFFE6DEC9),
+    outline = Color(0xFF8C8276),
+    outlineVariant = Color(0xFFDCD3C4),
+    error = Color(0xFFB33830),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFF7DCD9),
+    onErrorContainer = Color(0xFF47110D),
+    inverseSurface = Color(0xFF2B2722),
+    inverseOnSurface = Color(0xFFF6F1E7),
+    inversePrimary = Color(0xFFE07D68),
+)
 private val CharcoalDarkColors = darkColorScheme(
     primary = Color(0xFFD65A42),
     onPrimary = Color(0xFFFFF8F5),
@@ -237,6 +274,44 @@ data class KanjiForgeColors(
     }
 }
 
+private val WashiLightKanjiForgeColors = KanjiForgeColors(
+    cardBorder = Color(0xFFD8CFC0),
+    topBarContainer = Color(0xFFF6F1E7),
+    topBarContent = Color(0xFF1F1C18),
+    dockContainer = Color(0xFFF1EADF),
+    dockBorder = Color(0xFFD8CFC0),
+    successContainer = Color(0xFFD9E9DC),
+    onSuccessContainer = Color(0xFF152918),
+    ratingAgain = Color(0xFFB33830),
+    ratingHard = Color(0xFF8C621B),
+    ratingGood = Color(0xFF3E6345),
+    ratingEasy = Color(0xFF5D554C),
+    canvasGuideStroke = Color(0x44453E36),
+    canvasActiveStroke = Color(0xFFB33E28),
+    drawingInk = Color(0xFF1F1C18),
+    canvasGrid = Color(0x337D7366),
+    progressTrack = Color(0xFFE4DCCD),
+    inactiveDayFill = Color(0xFFECE4D6),
+    activeDayFill = Color(0xFFF6DCD5),
+    onActiveDayFill = Color(0xFF4A160C),
+    readingOnContainer = Color(0xFFD9E9DC),
+    onReadingOn = Color(0xFF1C3A22),
+    readingKunContainer = Color(0xFFF2E2C4),
+    onReadingKun = Color(0xFF4D3409),
+    readingNameContainer = Color(0xFFE8E0D2),
+    onReadingName = Color(0xFF423C35),
+    modeCardsAccent = Color(0xFFB33E28),
+    modeQuizAccent = Color(0xFF8C621B),
+    modeWritingAccent = Color(0xFF3E6345),
+    intervalBuckets = listOf(
+        Color(0xFFB33E28),
+        Color(0xFF8C621B),
+        Color(0xFF5A7B52),
+        Color(0xFF3E6345),
+        Color(0xFF2D513A),
+    ),
+)
+
 private val CharcoalKanjiForgeColors = KanjiForgeColors()
 
 private val AmoledKanjiForgeColors = KanjiForgeColors(
@@ -260,11 +335,24 @@ object KanjiForgeTheme {
 
 @Composable
 fun KanjiForgeTheme(
-    amoledDark: Boolean = false,
+    themeMode: ThemeMode = ThemeMode.DARK,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (amoledDark) AmoledDarkColors else CharcoalDarkColors
-    val forgeColors = if (amoledDark) AmoledKanjiForgeColors else CharcoalKanjiForgeColors
+    val systemDark = isSystemInDarkTheme()
+    val resolved = when (themeMode) {
+        ThemeMode.SYSTEM -> if (systemDark) ThemeMode.DARK else ThemeMode.LIGHT
+        else -> themeMode
+    }
+    val colorScheme = when (resolved) {
+        ThemeMode.LIGHT -> WashiLightColors
+        ThemeMode.AMOLED -> AmoledDarkColors
+        ThemeMode.DARK, ThemeMode.SYSTEM -> CharcoalDarkColors
+    }
+    val forgeColors = when (resolved) {
+        ThemeMode.LIGHT -> WashiLightKanjiForgeColors
+        ThemeMode.AMOLED -> AmoledKanjiForgeColors
+        ThemeMode.DARK, ThemeMode.SYSTEM -> CharcoalKanjiForgeColors
+    }
     CompositionLocalProvider(LocalKanjiForgeColors provides forgeColors) {
         MaterialTheme(
             colorScheme = colorScheme,
@@ -273,4 +361,15 @@ fun KanjiForgeTheme(
             content = content,
         )
     }
+}
+
+@Composable
+fun KanjiForgeTheme(
+    amoledDark: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    KanjiForgeTheme(
+        themeMode = if (amoledDark) ThemeMode.AMOLED else ThemeMode.DARK,
+        content = content,
+    )
 }

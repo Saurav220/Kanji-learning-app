@@ -16,6 +16,7 @@ class NavigationChromeTest {
     fun studySessionRouteRoundTripsAllSessionSpecs() {
         val specs = listOf(
             SessionSpec.DailyReview,
+            SessionSpec.TroubleKanji,
             SessionSpec.SingleKanji(26085),
             SessionSpec.Collection("set-42"),
             SessionSpec.SequenceSet(StudySequenceFamily.KLC, level = 3, offset = 20, batchSize = 10),
@@ -82,6 +83,7 @@ class NavigationChromeTest {
             AppRouteKey.STUDY_SETS,
             AppRouteKey.STUDY_SESSION,
             AppRouteKey.COLLECTION_DETAIL,
+            AppRouteKey.KANA_PRACTICE,
         )
         childRoutes.forEach { key ->
             assertFalse("Expected no bottom nav on $key", resolveChrome(key).showBottomNav)

@@ -31,11 +31,38 @@ interface StudyDao {
     @Query("SELECT * FROM reviews WHERE type=:type AND dueAt<=:now ORDER BY dueAt")
     suspend fun dueReviews(type: String, now: Long): List<ReviewEntity>
 
+    @Query("SELECT COUNT(*) FROM reviews WHERE type=:type AND dueAt<=:now")
+    suspend fun countDueReviews(type: String, now: Long): Int
+
+    @Query("SELECT COUNT(*) FROM reviews WHERE lastReviewedAt>=:since")
+    suspend fun countReviewedSince(since: Long): Int
+
     @Upsert
     suspend fun saveReview(item: ReviewEntity)
 
     @Query("SELECT * FROM reviews WHERE type=:type AND itemId=:itemId LIMIT 1")
     suspend fun findReview(type: String, itemId: String): ReviewEntity?
+
+    @Query("DELETE FROM reviews WHERE type=:type AND itemId=:itemId")
+    suspend fun deleteReview(type: String, itemId: String)
+
+    @Query("SELECT * FROM user_notes ORDER BY updatedAt DESC")
+    fun observeNotes(): Flow<List<UserNoteEntity>>
+
+    @Query("SELECT * FROM user_notes WHERE type=:type AND itemId=:itemId LIMIT 1")
+    fun observeNote(type: String, itemId: String): Flow<UserNoteEntity?>
+
+    @Upsert
+    suspend fun saveNote(item: UserNoteEntity)
+
+    @Query("DELETE FROM user_notes WHERE type=:type AND itemId=:itemId")
+    suspend fun deleteNote(type: String, itemId: String)
+
+    @Query("SELECT * FROM user_notes")
+    suspend fun allNotes(): List<UserNoteEntity>
+
+    @Query("DELETE FROM user_notes")
+    suspend fun clearNotes()
 
     @Query("SELECT * FROM study_sets ORDER BY createdAt DESC")
     fun observeSets(): Flow<List<StudySetEntity>>

@@ -1,6 +1,11 @@
 package com.kanjiforge.app.ui.components
 
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PathMeasure
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -143,6 +148,9 @@ fun StrokePathCanvas(
     activeCount: Int = paths.size,
     viewBox: String = "0 0 109 109",
     drawBackground: Boolean = true,
+    animateActiveStroke: Boolean = true,
+    showStrokeNumbers: Boolean = true,
+    hintStrokeIndex: Int? = null,
 ) {
     val parsed = remember(paths) {
         paths.mapNotNull { runCatching { PathParser.createPathFromPathData(it) }.getOrNull() }
@@ -151,9 +159,31 @@ fun StrokePathCanvas(
         val values = viewBox.trim().split(Regex("[,\\s]+")).mapNotNull(String::toFloatOrNull)
         if (values.size == 4 && values[2] > 0f && values[3] > 0f) values else listOf(0f, 0f, 109f, 109f)
     }
+    val reduceMotion = rememberReduceMotion()
+    val clampedActive = activeCount.coerceIn(0, parsed.size)
+    val strokeProgress = remember { Animatable(1f) }
+    val partialPath = remember { Path() }
+    val pathMeasure = remember { PathMeasure() }
+    val startPoint = remember { FloatArray(2) }
+
+    LaunchedEffect(parsed, clampedActive, animateActiveStroke, reduceMotion) {
+        if (animateActiveStroke && !reduceMotion && clampedActive > 0) {
+            strokeProgress.snapTo(0f)
+            strokeProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 320, easing = LinearEasing),
+            )
+        } else {
+            strokeProgress.snapTo(1f)
+        }
+    }
+
     val colors = KanjiForgeTheme.colors
     val guideArgb = colors.canvasGuideStroke.toArgb()
     val activeArgb = colors.canvasActiveStroke.toArgb()
+    val hintArgb = MaterialTheme.colorScheme.tertiary.toArgb()
+    val numberBgArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val numberTextArgb = MaterialTheme.colorScheme.onPrimary.toArgb()
 
     val guidePaint = remember(guideArgb) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -171,6 +201,29 @@ fun StrokePathCanvas(
             strokeWidth = 3.2f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
+        }
+    }
+    val hintPaint = remember(hintArgb) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hintArgb
+            style = Paint.Style.STROKE
+            strokeWidth = 3.6f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+    }
+    val numberCirclePaint = remember(numberBgArgb) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = numberBgArgb
+            style = Paint.Style.FILL
+        }
+    }
+    val numberTextPaint = remember(numberTextArgb) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = numberTextArgb
+            textAlign = Paint.Align.CENTER
+            textSize = 6.2f
+            isFakeBoldText = true
         }
     }
 
@@ -204,9 +257,49 @@ fun StrokePathCanvas(
         if (showGuide) {
             parsed.forEach { native.drawPath(it, guidePaint) }
         }
-        val count = activeCount.coerceIn(0, parsed.size)
-        for (i in 0 until count) {
+        val count = clampedActive
+        for (i in 0 until (count - 1).coerceAtLeast(0)) {
             native.drawPath(parsed[i], activePaint)
+        }
+        if (count > 0) {
+            val currentPath = parsed[count - 1]
+            val fraction = strokeProgress.value.coerceIn(0f, 1f)
+            if (fraction >= 0.999f) {
+                native.drawPath(currentPath, activePaint)
+            } else {
+                pathMeasure.setPath(currentPath, false)
+                partialPath.reset()
+                pathMeasure.getSegment(0f, pathMeasure.length * fraction, partialPath, true)
+                native.drawPath(partialPath, activePaint)
+            }
+            if (showStrokeNumbers) {
+                pathMeasure.setPath(currentPath, false)
+                if (pathMeasure.length > 0f && pathMeasure.getPosTan(0f, startPoint, null)) {
+                    native.drawCircle(startPoint[0], startPoint[1], 4.6f, numberCirclePaint)
+                    native.drawText(
+                        count.toString(),
+                        startPoint[0],
+                        startPoint[1] + 2.2f,
+                        numberTextPaint,
+                    )
+                }
+            }
+        }
+        if (hintStrokeIndex != null && hintStrokeIndex in parsed.indices) {
+            val hintPath = parsed[hintStrokeIndex]
+            native.drawPath(hintPath, hintPaint)
+            if (showStrokeNumbers) {
+                pathMeasure.setPath(hintPath, false)
+                if (pathMeasure.length > 0f && pathMeasure.getPosTan(0f, startPoint, null)) {
+                    native.drawCircle(startPoint[0], startPoint[1], 4.8f, numberCirclePaint)
+                    native.drawText(
+                        (hintStrokeIndex + 1).toString(),
+                        startPoint[0],
+                        startPoint[1] + 2.2f,
+                        numberTextPaint,
+                    )
+                }
+            }
         }
         native.restoreToCount(save)
     }

@@ -23,12 +23,19 @@ import com.kanjiforge.app.domain.SessionSpec
 import kotlinx.serialization.Serializable
 
 @Serializable data object TodayRoute
-@Serializable data class KanjiListRoute(val initialGrade: Int? = null)
+@Serializable data class KanjiListRoute(val initialGrade: Int? = null, val initialRadical: Int? = null)
 @Serializable data class KanjiDetailRoute(val code: Int)
 @Serializable data object WordListRoute
 @Serializable data class WordDetailRoute(val id: Long)
 @Serializable data class WordSetsRoute(val level: Int)
-@Serializable data class WordQuizRoute(val level: Int, val offset: Int? = null, val batchSize: Int = 10)
+@Serializable data class WordQuizRoute(
+    val level: Int = 5,
+    val offset: Int? = null,
+    val batchSize: Int = 10,
+    val sourceName: String = "JLPT",
+    val studyModeName: String = "QUIZ_MEANING",
+    val setId: String? = null,
+)
 @Serializable data object StudySequencesRoute
 @Serializable data class StudyLevelsRoute(val familyName: String) {
     val family: StudySequenceFamily
@@ -68,6 +75,7 @@ data class StudySessionRoute(
 
     fun toSpec(): SessionSpec = when (specKind) {
         SPEC_SINGLE -> SessionSpec.SingleKanji(code ?: 0)
+        SPEC_TROUBLE -> SessionSpec.TroubleKanji
         SPEC_COLLECTION -> SessionSpec.Collection(setId.orEmpty())
         SPEC_SEQUENCE -> SessionSpec.SequenceSet(
             family = runCatching { StudySequenceFamily.valueOf(familyName.orEmpty()) }.getOrDefault(StudySequenceFamily.JLPT),
@@ -80,6 +88,7 @@ data class StudySessionRoute(
 
     companion object {
         private const val SPEC_DAILY = "daily"
+        private const val SPEC_TROUBLE = "trouble"
         private const val SPEC_SINGLE = "single"
         private const val SPEC_COLLECTION = "collection"
         private const val SPEC_SEQUENCE = "sequence"
@@ -94,6 +103,11 @@ data class StudySessionRoute(
                 SessionSpec.DailyReview -> StudySessionRoute(
                     modeName = mode.name,
                     specKind = SPEC_DAILY,
+                    quizPromptName = promptName,
+                )
+                SessionSpec.TroubleKanji -> StudySessionRoute(
+                    modeName = mode.name,
+                    specKind = SPEC_TROUBLE,
                     quizPromptName = promptName,
                 )
                 is SessionSpec.SingleKanji -> StudySessionRoute(
@@ -125,6 +139,11 @@ data class StudySessionRoute(
 @Serializable data object CollectionsRoute
 @Serializable data class CollectionDetailRoute(val setId: String)
 @Serializable data object KanaLibraryRoute
+@Serializable data class KanaPracticeRoute(
+    val scriptName: String = "HIRAGANA",
+    val modeName: String = "QUIZ",
+    val includeDakuten: Boolean = false,
+)
 @Serializable data object RadicalsLibraryRoute
 @Serializable data object OutlierLibraryRoute
 @Serializable data object ProgressRoute
@@ -145,6 +164,7 @@ enum class AppRouteKey {
     COLLECTIONS,
     COLLECTION_DETAIL,
     KANA_LIBRARY,
+    KANA_PRACTICE,
     RADICALS_LIBRARY,
     OUTLIER_LIBRARY,
     PROGRESS,
@@ -216,6 +236,7 @@ fun resolveChrome(routeKey: AppRouteKey): TopBarConfig = when (routeKey) {
     AppRouteKey.COLLECTIONS -> TopBarConfig("Saved sets", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
     AppRouteKey.COLLECTION_DETAIL -> TopBarConfig("Collection", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
     AppRouteKey.KANA_LIBRARY -> TopBarConfig("Kana charts", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
+    AppRouteKey.KANA_PRACTICE -> TopBarConfig("Kana practice", isTopLevel = false, showSettings = false, showSearchFab = false, showBottomNav = false)
     AppRouteKey.RADICALS_LIBRARY -> TopBarConfig("Radicals", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
     AppRouteKey.OUTLIER_LIBRARY -> TopBarConfig("Outlier reference", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
     AppRouteKey.PROGRESS -> TopBarConfig("Progress", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
@@ -241,7 +262,7 @@ fun drawerSelectionFor(routeKey: AppRouteKey): AppRouteKey = when (routeKey) {
     AppRouteKey.STUDY_SEQUENCES, AppRouteKey.STUDY_LEVELS, AppRouteKey.STUDY_SETS, AppRouteKey.STUDY_SESSION -> AppRouteKey.STUDY_SEQUENCES
     AppRouteKey.PROGRESS -> AppRouteKey.PROGRESS
     AppRouteKey.COLLECTIONS, AppRouteKey.COLLECTION_DETAIL -> AppRouteKey.COLLECTIONS
-    AppRouteKey.KANA_LIBRARY -> AppRouteKey.KANA_LIBRARY
+    AppRouteKey.KANA_LIBRARY, AppRouteKey.KANA_PRACTICE -> AppRouteKey.KANA_LIBRARY
     AppRouteKey.RADICALS_LIBRARY -> AppRouteKey.RADICALS_LIBRARY
     AppRouteKey.OUTLIER_LIBRARY -> AppRouteKey.OUTLIER_LIBRARY
     AppRouteKey.SETTINGS -> AppRouteKey.SETTINGS

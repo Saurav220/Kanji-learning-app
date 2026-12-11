@@ -5,12 +5,14 @@ import com.kanjiforge.app.domain.CardDirection
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.ReviewRecord
+import com.kanjiforge.app.domain.ReviewScheduler
 import com.kanjiforge.app.domain.ReviewType
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionRecord
 import com.kanjiforge.app.domain.StudyPreferences
 import com.kanjiforge.app.domain.StudySet
 import com.kanjiforge.app.domain.StudyStore
+import com.kanjiforge.app.domain.ThemeMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,6 +38,7 @@ class BackupManager(
         val reviews: Map<String, ReviewDto>,
         val sessions: List<SessionDto> = emptyList(),
         val preferences: PreferencesDto = PreferencesDto(),
+        val notes: Map<String, String> = emptyMap(),
     )
 
     @Serializable
@@ -80,6 +83,12 @@ class BackupManager(
         val repeatWrongAnswers: Boolean = false,
         val autoPlayAudio: Boolean = false,
         val amoledDark: Boolean = false,
+        val themeMode: String? = null,
+        val desiredRetention: Double = ReviewScheduler.DEFAULT_DESIRED_RETENTION,
+        val reminderEnabled: Boolean = false,
+        val reminderHour: Int = 20,
+        val reminderMinute: Int = 0,
+        val guidedStrokeCheck: Boolean = true,
     )
 
     private val prettyJson = Json {
@@ -132,8 +141,15 @@ class BackupManager(
                 quizPrompt = snapshot.preferences.quizPrompt.name.lowercase(),
                 repeatWrongAnswers = snapshot.preferences.repeatWrongAnswers,
                 autoPlayAudio = snapshot.preferences.autoPlayAudio,
-                amoledDark = snapshot.preferences.amoledDark,
+                amoledDark = snapshot.preferences.effectiveThemeMode == ThemeMode.AMOLED,
+                themeMode = snapshot.preferences.effectiveThemeMode.name.lowercase(),
+                desiredRetention = snapshot.preferences.desiredRetention,
+                reminderEnabled = snapshot.preferences.reminderEnabled,
+                reminderHour = snapshot.preferences.reminderHour,
+                reminderMinute = snapshot.preferences.reminderMinute,
+                guidedStrokeCheck = snapshot.preferences.guidedStrokeCheck,
             ),
+            notes = snapshot.notes,
         )
         prettyJson.encodeToString(dto).toByteArray(Charsets.UTF_8)
     }
@@ -234,15 +250,39 @@ class BackupManager(
         require(dailyNewRaw.isFinite() && dailyNewRaw % 1.0 == 0.0 && dailyNewRaw in 1.0..100.0) {
             "The daily new-character preference is invalid."
         }
+        val retention = dto.preferences.desiredRetention
+        require(retention.isFinite() && retention in 0.70..0.99) {
+            "The target retention preference is invalid."
+        }
+        require(dto.preferences.reminderHour in 0..23 && dto.preferences.reminderMinute in 0..59) {
+            "The reminder time preference is invalid."
+        }
+        val themeMode = dto.preferences.themeMode?.let { enumValue<ThemeMode>(it) }
+            ?: if (dto.preferences.amoledDark) ThemeMode.AMOLED else ThemeMode.DARK
         val preferences = StudyPreferences(
             dailyNew = dailyNewRaw.toInt(),
             cardDirection = enumValue(dto.preferences.cardDirection),
             quizPrompt = enumValue(dto.preferences.quizPrompt),
             repeatWrongAnswers = dto.preferences.repeatWrongAnswers,
             autoPlayAudio = dto.preferences.autoPlayAudio,
-            amoledDark = dto.preferences.amoledDark,
+            amoledDark = themeMode == ThemeMode.AMOLED,
+            themeMode = themeMode,
+            desiredRetention = retention,
+            reminderEnabled = dto.preferences.reminderEnabled,
+            reminderHour = dto.preferences.reminderHour,
+            reminderMinute = dto.preferences.reminderMinute,
+            guidedStrokeCheck = dto.preferences.guidedStrokeCheck,
         )
-        return BackupPayload(favorites, favoriteWords, sets, reviews, sessions, preferences)
+        val notes = linkedMapOf<String, String>()
+        dto.notes.forEach { (key, text) ->
+            val parts = key.split(":", limit = 2)
+            val trimmedText = text.trim()
+            if (parts.size == 2 && parts[1].isNotBlank() && trimmedText.isNotEmpty()) {
+                val type = enumValue<ReviewType>(parts[0])
+                notes["${type.name.lowercase()}:${parts[1]}"] = trimmedText
+            }
+        }
+        return BackupPayload(favorites, favoriteWords, sets, reviews, sessions, preferences, notes)
     }
 
     private fun readBounded(input: InputStream, maxBytes: Int): ByteArray {

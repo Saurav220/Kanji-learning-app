@@ -4,18 +4,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.data.reference.ReferenceCatalog
 import com.kanjiforge.app.data.reference.model.KanjiDetail
+import com.kanjiforge.app.data.reference.model.KanjiFilter
 import com.kanjiforge.app.data.reference.model.KanjiSummary
 import com.kanjiforge.app.data.reference.model.QuizCandidateInfo
 import com.kanjiforge.app.domain.CardDirection
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.ReviewRecord
+import com.kanjiforge.app.domain.ReviewScheduler
 import com.kanjiforge.app.domain.ReviewType
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionRecord
 import com.kanjiforge.app.domain.SessionSpec
 import com.kanjiforge.app.domain.StudyPreferences
 import com.kanjiforge.app.domain.StudyStore
+import com.kanjiforge.app.domain.formatCompactInterval
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +51,8 @@ data class StudyCardState(
     val spokenReading: String,
     val revealed: Boolean = false,
     val quiz: QuizQuestionState? = null,
+    val ratingPreviews: Map<Rating, String> = emptyMap(),
+    val userNote: String = "",
 )
 
 sealed interface StudySessionUiState {
@@ -61,6 +66,8 @@ sealed interface StudySessionUiState {
         val autoPlayAudio: Boolean,
         val quizFocus: QuizPrompt? = null,
         val isSubmitting: Boolean = false,
+        val canUndo: Boolean = false,
+        val guidedStrokeCheck: Boolean = true,
     ) : StudySessionUiState
 
     data class Empty(
@@ -95,14 +102,23 @@ class StudySessionController(
     private val _state = MutableStateFlow<StudySessionUiState>(StudySessionUiState.Loading)
     val state: StateFlow<StudySessionUiState> = _state.asStateFlow()
 
+    private data class UndoSnapshot(
+        val index: Int,
+        val summary: KanjiSummary,
+        val previousReview: ReviewRecord?,
+        val wasCorrect: Boolean,
+    )
+
     private val sessionId = UUID.randomUUID().toString()
     private val startedAt = clock.millis()
     private val finishMutex = Mutex()
+    private val scheduler = ReviewScheduler()
 
     private var queue = mutableListOf<KanjiSummary>()
     private var currentIndex = 0
     private var reviewedAtStart = emptySet<String>()
     private var missedCardIds = emptySet<String>()
+    private var undoStack = mutableListOf<UndoSnapshot>()
     private var answeredCount = 0
     private var correctCount = 0
     private var sessionSaved = false
@@ -122,6 +138,7 @@ class StudySessionController(
             _state.value = StudySessionUiState.Loading
             currentIndex = 0
             missedCardIds = emptySet()
+            undoStack.clear()
             answeredCount = 0
             correctCount = 0
             completed = false
@@ -148,7 +165,13 @@ class StudySessionController(
                     return@launch
                 }
 
-                val firstCard = prepareCard(index = 0, summary = queue[0], prefs = prefs)
+                val firstCard = prepareCard(
+                    index = 0,
+                    summary = queue[0],
+                    prefs = prefs,
+                    reviewsById = kanjiReviews.associateBy { it.id },
+                    now = now,
+                )
                 val effectiveQuizFocus = if (mode == SessionMode.QUIZ) quizFocus ?: prefs.quizPrompt else null
                 _state.value = StudySessionUiState.Active(
                     card = firstCard,
@@ -159,6 +182,8 @@ class StudySessionController(
                     autoPlayAudio = prefs.autoPlayAudio,
                     quizFocus = effectiveQuizFocus,
                     isSubmitting = false,
+                    canUndo = false,
+                    guidedStrokeCheck = prefs.guidedStrokeCheck,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -181,14 +206,78 @@ class StudySessionController(
         _state.value = current.copy(isSubmitting = true)
         scope.launch {
             try {
-                store.recordReview(ReviewType.KANJI, current.card.summary.character, rating, clock.millis())
+                val charId = current.card.summary.character
+                val previousReview = store.reviews.first()
+                    .firstOrNull { it.type == ReviewType.KANJI && it.id == charId }
+                store.recordReview(ReviewType.KANJI, charId, rating, clock.millis())
                 val wasCorrect = rating == Rating.GOOD || rating == Rating.EASY
+                undoStack += UndoSnapshot(
+                    index = current.index,
+                    summary = current.card.summary,
+                    previousReview = previousReview,
+                    wasCorrect = wasCorrect,
+                )
                 advanceInternal(wasCorrect = wasCorrect, currentCard = current.card.summary)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 val latest = _state.value as? StudySessionUiState.Active
                 if (latest != null) _state.value = latest.copy(isSubmitting = false)
             }
+        }
+    }
+
+    fun undoLastRating() {
+        val current = _state.value as? StudySessionUiState.Active ?: return
+        if (current.isSubmitting || mode == SessionMode.QUIZ || undoStack.isEmpty()) return
+        _state.value = current.copy(isSubmitting = true)
+        scope.launch {
+            try {
+                val snapshot = undoStack.removeAt(undoStack.lastIndex)
+                store.restoreReview(ReviewType.KANJI, snapshot.summary.character, snapshot.previousReview)
+                answeredCount = (answeredCount - 1).coerceAtLeast(0)
+                if (snapshot.wasCorrect) {
+                    correctCount = (correctCount - 1).coerceAtLeast(0)
+                }
+                currentIndex = snapshot.index
+                val prefs = store.preferences.first()
+                val now = clock.millis()
+                val reviewsById = store.reviews.first()
+                    .filter { it.type == ReviewType.KANJI }
+                    .associateBy { it.id }
+                val restoredCard = prepareCard(
+                    index = snapshot.index,
+                    summary = snapshot.summary,
+                    prefs = prefs,
+                    reviewsById = reviewsById,
+                    now = now,
+                ).copy(revealed = mode == SessionMode.CARDS)
+                _state.value = StudySessionUiState.Active(
+                    card = restoredCard,
+                    index = snapshot.index,
+                    total = queue.size,
+                    mode = mode,
+                    headerSubtitle = headerSubtitleFor(spec, queue.size),
+                    autoPlayAudio = prefs.autoPlayAudio,
+                    quizFocus = null,
+                    isSubmitting = false,
+                    canUndo = undoStack.isNotEmpty(),
+                    guidedStrokeCheck = prefs.guidedStrokeCheck,
+                )
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val latest = _state.value as? StudySessionUiState.Active
+                if (latest != null) _state.value = latest.copy(isSubmitting = false)
+            }
+        }
+    }
+
+    fun toggleGuidedStrokeCheck(enabled: Boolean) {
+        val current = _state.value as? StudySessionUiState.Active
+        if (current != null) {
+            _state.value = current.copy(guidedStrokeCheck = enabled)
+        }
+        scope.launch {
+            store.updatePreferences { it.copy(guidedStrokeCheck = enabled) }
         }
     }
 
@@ -300,7 +389,17 @@ class StudySessionController(
             _state.value = completeStateFor(spec, answeredCount, correctCount)
         } else {
             currentIndex = nextIndex
-            val nextCard = prepareCard(index = nextIndex, summary = queue[nextIndex], prefs = prefs)
+            val now = clock.millis()
+            val reviewsById = store.reviews.first()
+                .filter { it.type == ReviewType.KANJI }
+                .associateBy { it.id }
+            val nextCard = prepareCard(
+                index = nextIndex,
+                summary = queue[nextIndex],
+                prefs = prefs,
+                reviewsById = reviewsById,
+                now = now,
+            )
             val effectiveQuizFocus = if (mode == SessionMode.QUIZ) quizFocus ?: prefs.quizPrompt else null
             _state.value = StudySessionUiState.Active(
                 card = nextCard,
@@ -311,6 +410,8 @@ class StudySessionController(
                 autoPlayAudio = prefs.autoPlayAudio,
                 quizFocus = effectiveQuizFocus,
                 isSubmitting = false,
+                canUndo = mode != SessionMode.QUIZ && undoStack.isNotEmpty(),
+                guidedStrokeCheck = prefs.guidedStrokeCheck,
             )
         }
     }
@@ -344,6 +445,18 @@ class StudySessionController(
                 batchSize = spec.batchSize.coerceIn(1, 100),
             )
         }
+        SessionSpec.TroubleKanji -> {
+            val trouble = kanjiReviews
+                .filter(ReviewScheduler::isTroubleReview)
+                .sortedWith(
+                    compareByDescending<ReviewRecord> { it.lapses }
+                        .thenByDescending { it.difficulty ?: 0.0 }
+                        .thenBy { it.stability ?: it.intervalDays },
+                )
+                .take(20)
+            val byChar = catalog.getKanjiSummaries(trouble.map { it.id })
+            trouble.mapNotNull { byChar[it.id] }
+        }
         SessionSpec.DailyReview -> {
             val due = kanjiReviews.filter { it.dueAt <= now }.sortedBy { it.dueAt }.take(30)
             val dueByChar = catalog.getKanjiSummaries(due.map { it.id })
@@ -366,11 +479,20 @@ class StudySessionController(
         index: Int,
         summary: KanjiSummary,
         prefs: StudyPreferences,
+        reviewsById: Map<String, ReviewRecord> = emptyMap(),
+        now: Long = clock.millis(),
     ): StudyCardState {
         val detail = catalog.getKanji(summary.character) ?: minimalDetail(summary)
         val isNewCard = summary.character !in reviewedAtStart
         val direction = if (isNewCard) CardDirection.KANJI else prefs.cardDirection
         val spokenReading = (detail.on + detail.kun).firstOrNull().orEmpty()
+        val existingReview = reviewsById[summary.character]
+        val previews = scheduler.previewIntervals(
+            previous = existingReview,
+            now = now,
+            desiredRetention = prefs.desiredRetention.coerceIn(0.70, 0.99),
+        ).mapValues { (_, days) -> formatCompactInterval(days) }
+        val note = store.observeNote(ReviewType.KANJI, summary.character).first().orEmpty()
 
         val quiz = if (mode == SessionMode.QUIZ) {
             buildQuizQuestion(index = index, target = summary, detail = detail, preferred = quizFocus ?: prefs.quizPrompt)
@@ -386,6 +508,8 @@ class StudySessionController(
             spokenReading = spokenReading,
             revealed = false,
             quiz = quiz,
+            ratingPreviews = previews,
+            userNote = note,
         )
     }
 
@@ -397,7 +521,7 @@ class StudySessionController(
     ): QuizQuestionState {
         val pool = when (spec) {
             is SessionSpec.SequenceSet -> catalog.searchStudyDeck(spec.family, spec.level, limit = 100)
-            else -> catalog.searchKanji("", offset = (index * 11) % 6500, limit = 100).items
+            else -> buildSmartDistractorPool(index = index, target = target, detail = detail)
         }
         val distractors = pool.filter { it.code != target.code }
             .shuffled(Random(randomSeed + index))
@@ -458,6 +582,32 @@ class StudySessionController(
             options = options,
             correctAnswer = correct,
         )
+    }
+
+    private suspend fun buildSmartDistractorPool(
+        index: Int,
+        target: KanjiSummary,
+        detail: KanjiDetail,
+    ): List<KanjiSummary> {
+        val collected = linkedMapOf<Int, KanjiSummary>()
+        target.jlpt?.let { jlptLevel ->
+            catalog.searchKanji("", KanjiFilter(jlpt = jlptLevel), limit = 60).items
+                .forEach { if (it.code != target.code) collected.putIfAbsent(it.code, it) }
+        }
+        val radicalCode = detail.classicalRadical ?: detail.radicals.firstOrNull()?.code
+        if (radicalCode != null && collected.size < 24) {
+            catalog.searchKanji("", KanjiFilter(radical = radicalCode), limit = 40).items
+                .forEach { if (it.code != target.code) collected.putIfAbsent(it.code, it) }
+        }
+        if (target.strokeCount != null && collected.size < 24) {
+            catalog.searchKanji("", KanjiFilter(strokeCount = target.strokeCount), limit = 40).items
+                .forEach { if (it.code != target.code) collected.putIfAbsent(it.code, it) }
+        }
+        if (collected.size < 16) {
+            catalog.searchKanji("", offset = (index * 11) % 6500, limit = 100).items
+                .forEach { if (it.code != target.code) collected.putIfAbsent(it.code, it) }
+        }
+        return collected.values.toList()
     }
 
     private fun buildStudyDeckBatch(
@@ -539,6 +689,7 @@ class StudySessionController(
             val unit = if (size == 1) "CARD" else "CARDS"
             "${spec.family.levelLabel(spec.level)} · SET ${spec.offset / 10 + 1} · $size $unit"
         }
+        SessionSpec.TroubleKanji -> "Trouble kanji · $size ${if (size == 1) "card" else "cards"}"
         else -> null
     }
 
@@ -557,6 +708,11 @@ class StudySessionController(
             title = "Character unavailable.",
             message = "This kanji could not be loaded from the local catalog.",
             backLabel = "Back to character",
+        )
+        SessionSpec.TroubleKanji -> StudySessionUiState.Empty(
+            title = "No trouble kanji right now.",
+            message = "Kanji with repeated lapses or high FSRS difficulty will appear here automatically.",
+            backLabel = "Back to progress",
         )
         SessionSpec.DailyReview -> StudySessionUiState.Empty(
             title = "You’re all caught up.",
@@ -593,6 +749,14 @@ class StudySessionController(
             answeredCount = answered,
             correctCount = correct,
             backLabel = "Back to character",
+        )
+        SessionSpec.TroubleKanji -> StudySessionUiState.Complete(
+            title = "Trouble kanji review complete.",
+            message = "$answered cards practiced.",
+            mode = mode,
+            answeredCount = answered,
+            correctCount = correct,
+            backLabel = "Back to progress",
         )
         SessionSpec.DailyReview -> StudySessionUiState.Complete(
             title = "Session complete.",
@@ -649,6 +813,8 @@ class StudySessionViewModel(
 
     fun reveal() = controller.reveal()
     fun rate(rating: Rating) = controller.rate(rating)
+    fun undoLastRating() = controller.undoLastRating()
+    fun toggleGuidedStrokeCheck(enabled: Boolean) = controller.toggleGuidedStrokeCheck(enabled)
     fun selectQuizOption(option: String?) = controller.selectQuizOption(option)
     fun advanceAfterQuiz() = controller.advanceAfterQuiz()
     fun requestExit() = controller.finishAndExit { _exitCompleted.value = true }

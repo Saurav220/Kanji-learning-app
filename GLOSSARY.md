@@ -35,3 +35,15 @@ _Avoid_: Vocab list, word bank
 **Word Quiz**:
 A Multiple-Choice Quiz that tests Japanese word meanings and reveals the word's kana reading, romaji, and audio after answering.
 _Avoid_: Vocab drill
+
+**Trouble Kanji**:
+Reviewed kanji flagged by the FSRS-5 scheduler due to repeated lapses, high difficulty, or a recent miss.
+_Avoid_: Leech pile, failed deck
+
+**Guided Stroke Check**:
+Offline geometric validation of drawn strokes against KanjiVG stroke order and direction during writing practice.
+_Avoid_: Handwriting AI, OCR scoring
+
+**Target Retention**:
+The desired recall probability (`85%`, `90%`, or `95%`) used by FSRS-5 to compute spacing intervals.
+_Avoid_: Retention cap, pass threshold

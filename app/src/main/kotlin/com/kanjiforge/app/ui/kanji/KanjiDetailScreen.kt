@@ -63,6 +63,7 @@ import com.kanjiforge.app.domain.ReviewType
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.StudyCatalog
 import com.kanjiforge.app.domain.displayLabel
+import com.kanjiforge.app.domain.extractKanjiCharacters
 import com.kanjiforge.app.domain.formatInterval
 import com.kanjiforge.app.domain.gradeLabel
 import com.kanjiforge.app.ui.components.CollectionPickerButton
@@ -73,6 +74,7 @@ import com.kanjiforge.app.ui.components.JapaneseSpeechButton
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalSnackbarHostState
 import com.kanjiforge.app.ui.components.MetaPill
+import com.kanjiforge.app.ui.components.PersonalNoteCard
 import com.kanjiforge.app.ui.components.ReadingChipRow
 import com.kanjiforge.app.ui.components.RecessedKanjiFrame
 import com.kanjiforge.app.ui.components.SectionLabel
@@ -137,6 +139,12 @@ class KanjiDetailViewModel(
     fun clearCollectionError() {
         collectionError.value = null
     }
+
+    fun saveNote(character: String, text: String) {
+        viewModelScope.launch {
+            studyCatalog.saveNote(ReviewType.KANJI, character, text)
+        }
+    }
 }
 
 @Composable
@@ -144,6 +152,8 @@ fun KanjiDetailScreen(
     viewModel: KanjiDetailViewModel,
     onStart: (SessionMode, Int) -> Unit,
     onWord: (Long) -> Unit,
+    onOpenRadical: (Int) -> Unit = {},
+    onOpenKanji: (Int) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showSentenceReadings by remember { mutableStateOf(true) }
@@ -204,12 +214,22 @@ fun KanjiDetailScreen(
                         ) {
                             StrokeOrderCard(code = viewModel.code, strokePaths = current.detail.strokePaths)
                             GuidedStudyCard(current = current)
-                            RadicalsCard(current = current)
+                            PersonalNoteCard(
+                                note = current.note,
+                                placeholder = "Write a mnemonic or study note for ${current.detail.summary.character}…",
+                                onSaveNote = { text -> viewModel.saveNote(current.detail.summary.character, text) },
+                            )
+                            RadicalsCard(
+                                current = current,
+                                onOpenRadical = onOpenRadical,
+                                onOpenKanji = onOpenKanji,
+                            )
                             WordsCard(current = current, onWord = onWord)
                             SentencesCard(
                                 current = current,
                                 showSentenceReadings = showSentenceReadings,
                                 onToggleReadings = { showSentenceReadings = !showSentenceReadings },
+                                onOpenKanji = onOpenKanji,
                             )
                             NamesCard(current = current)
                             SourceNotesCard(notes = current.detail.notes)
@@ -244,8 +264,21 @@ fun KanjiDetailScreen(
                         }
                         item { StrokeOrderCard(code = viewModel.code, strokePaths = current.detail.strokePaths) }
                         item { GuidedStudyCard(current = current) }
+                        item {
+                            PersonalNoteCard(
+                                note = current.note,
+                                placeholder = "Write a mnemonic or study note for ${current.detail.summary.character}…",
+                                onSaveNote = { text -> viewModel.saveNote(current.detail.summary.character, text) },
+                            )
+                        }
                         if (current.detail.radicals.isNotEmpty() || current.detail.decomposition.isNotBlank()) {
-                            item { RadicalsCard(current = current) }
+                            item {
+                                RadicalsCard(
+                                    current = current,
+                                    onOpenRadical = onOpenRadical,
+                                    onOpenKanji = onOpenKanji,
+                                )
+                            }
                         }
                         item { WordsCard(current = current, onWord = onWord) }
                         item {
@@ -253,6 +286,7 @@ fun KanjiDetailScreen(
                                 current = current,
                                 showSentenceReadings = showSentenceReadings,
                                 onToggleReadings = { showSentenceReadings = !showSentenceReadings },
+                                onOpenKanji = onOpenKanji,
                             )
                         }
                         item { NamesCard(current = current) }
@@ -513,6 +547,34 @@ private fun GuidedStudyCard(current: KanjiDetailState.Ready) {
                         )
                     }
                 }
+                val hasFsrs = review.stability != null || review.difficulty != null || review.lapses > 0
+                if (hasFsrs) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        current.retrievabilityPercent?.let { recall ->
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Recall est.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("$recall%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        review.stability?.let { stability ->
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Stability", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(formatInterval(stability), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        review.difficulty?.let { diff ->
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Difficulty", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${"%.1f".format(java.util.Locale.US, diff)}/10", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Lapses", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(review.lapses.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
         }
     }
@@ -520,8 +582,16 @@ private fun GuidedStudyCard(current: KanjiDetailState.Ready) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RadicalsCard(current: KanjiDetailState.Ready) {
+private fun RadicalsCard(
+    current: KanjiDetailState.Ready,
+    onOpenRadical: (Int) -> Unit,
+    onOpenKanji: (Int) -> Unit,
+) {
     val entry = current.detail
+    val haptics = rememberKanjiHaptics()
+    val componentKanji = remember(entry.decomposition, entry.summary.character) {
+        extractKanjiCharacters(entry.decomposition).filter { it != entry.summary.character }
+    }
     if (entry.radicals.isEmpty() && entry.decomposition.isBlank()) return
     ForgeCard {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -532,11 +602,21 @@ private fun RadicalsCard(current: KanjiDetailState.Ready) {
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     entry.radicals.forEach { radical ->
-                        MetaPill(
-                            text = "${radical.character} ${radical.meaning}".trim(),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Surface(
+                            onClick = {
+                                haptics(KanjiHaptic.TAP)
+                                onOpenRadical(radical.code)
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                text = "${radical.character} ${radical.meaning}".trim(),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
             }
@@ -546,6 +626,31 @@ private fun RadicalsCard(current: KanjiDetailState.Ready) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (componentKanji.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    componentKanji.forEach { ch ->
+                        Surface(
+                            onClick = {
+                                haptics(KanjiHaptic.TAP)
+                                onOpenKanji(ch.codePointAt(0))
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        ) {
+                            Text(
+                                text = ch,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontFamily = FontFamily.Serif,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -593,7 +698,7 @@ private fun WordsCard(
                             }
                             .padding(horizontal = 20.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(
@@ -625,6 +730,14 @@ private fun WordsCard(
                                 contentColor = tint,
                             )
                         }
+                        val speakText = word.readings.firstOrNull(String::isNotBlank)
+                            ?: word.forms.firstOrNull(String::isNotBlank).orEmpty()
+                        if (speakText.isNotBlank()) {
+                            JapaneseSpeechButton(
+                                text = speakText,
+                                contentDescription = "Play word reading",
+                            )
+                        }
                         Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -633,13 +746,16 @@ private fun WordsCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SentencesCard(
     current: KanjiDetailState.Ready,
     showSentenceReadings: Boolean,
     onToggleReadings: () -> Unit,
+    onOpenKanji: (Int) -> Unit,
 ) {
     val sentences = current.detail.sentences
+    val targetChar = current.detail.summary.character
     val haptics = rememberKanjiHaptics()
 
     ForgeCard {
@@ -677,18 +793,59 @@ private fun SentencesCard(
                     if (index > 0) {
                         HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FuriganaText(
-                            rawText = sentence.text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            showReadings = showSentenceReadings,
-                        )
-                        if (sentence.translation.isNotBlank()) {
-                            Text(
-                                sentence.translation,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    val otherKanji = remember(sentence.id, targetChar) {
+                        extractKanjiCharacters(sentence.plainText).filter { it != targetChar }.take(8)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FuriganaText(
+                                    rawText = sentence.text,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    showReadings = showSentenceReadings,
+                                )
+                                if (sentence.translation.isNotBlank()) {
+                                    Text(
+                                        sentence.translation,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (sentence.plainText.isNotBlank()) {
+                                JapaneseSpeechButton(
+                                    text = sentence.plainText,
+                                    contentDescription = "Play sentence",
+                                )
+                            }
+                        }
+                        if (otherKanji.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                otherKanji.forEach { ch ->
+                                    Surface(
+                                        onClick = {
+                                            haptics(KanjiHaptic.TAP)
+                                            onOpenKanji(ch.codePointAt(0))
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    ) {
+                                        Text(
+                                            text = ch,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = FontFamily.Serif,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

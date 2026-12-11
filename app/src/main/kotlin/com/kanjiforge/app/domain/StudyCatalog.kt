@@ -23,6 +23,11 @@ import kotlinx.coroutines.isActive
 import java.time.Clock
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
 
 data class CollectionChoice(
     val id: String,
@@ -51,9 +56,16 @@ sealed interface ProgressState {
     data object Loading : ProgressState
     data class Ready(
         val dueKanji: Int,
+        val dueWords: Int = 0,
         val favoriteKanji: Int,
         val favoriteWords: Int,
         val reviewedToday: Int,
+        val currentStreakDays: Int = 0,
+        val longestStreakDays: Int = 0,
+        val forecastNext7Days: List<DayForecast> = emptyList(),
+        val jlptMastery: List<JlptMasterySummary> = emptyList(),
+        val troubleKanji: List<TroubleKanjiItem> = emptyList(),
+        val troubleKanjiCount: Int = 0,
         val sessions: List<SessionRecord>,
     ) : ProgressState
 }
@@ -138,6 +150,8 @@ sealed interface KanjiDetailState {
         val review: ReviewRecord?,
         val dueText: String?,
         val collectionChoices: List<CollectionChoice>,
+        val note: String = "",
+        val retrievabilityPercent: Int? = null,
     ) : KanjiDetailState
     data class Error(val message: String) : KanjiDetailState
 }
@@ -149,6 +163,8 @@ sealed interface WordDetailState {
         val word: WordSummary,
         val isSaved: Boolean,
         val collectionChoices: List<CollectionChoice>,
+        val note: String = "",
+        val containedKanji: List<KanjiSummary> = emptyList(),
     ) : WordDetailState
     data class Error(val message: String) : WordDetailState
 }
@@ -196,6 +212,7 @@ class StudyCatalog(
     private val tickIntervalMs: Long = 60_000L,
 ) {
     private val manualTick = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val scheduler = ReviewScheduler()
 
     private val clockTick: Flow<Long> = merge(
         flow {
@@ -261,22 +278,117 @@ class StudyCatalog(
         ) as TodayDashboardState
     }.emitLoadingOnce(TodayDashboardState.Loading)
 
-    fun observeProgress(): Flow<ProgressState> = combine(
-        store.reviews,
-        store.favorites,
-        store.sessions,
-        clockTick,
-    ) { reviews, favorites, sessions, now ->
-        val zone = clock.zone
-        val localStart = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
-        ProgressState.Ready(
-            dueKanji = reviews.count { it.type == ReviewType.KANJI && it.dueAt <= now },
-            favoriteKanji = favorites.count { it.type == ReviewType.KANJI },
-            favoriteWords = favorites.count { it.type == ReviewType.WORD },
-            reviewedToday = reviews.count { it.lastReviewedAt >= localStart },
-            sessions = sessions,
-        ) as ProgressState
-    }.emitLoadingOnce(ProgressState.Loading)
+    fun observeProgress(): Flow<ProgressState> {
+        val jlptRefsFlow = cachedOneShot { reference.listStudyDeckRefs(StudySequenceFamily.JLPT) }
+        return combine(
+            store.reviews,
+            store.favorites,
+            store.sessions,
+            jlptRefsFlow,
+            clockTick,
+        ) { reviews, favorites, sessions, jlptRefs, now ->
+            val zone = clock.zone
+            val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+            val localStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+
+            val kanjiReviews = reviews.filter { it.type == ReviewType.KANJI }
+            val kanjiByChar = kanjiReviews.associateBy { it.id }
+
+            val activeDates = buildSet {
+                sessions.forEach { add(Instant.ofEpochMilli(it.finishedAt).atZone(zone).toLocalDate()) }
+                reviews.forEach { add(Instant.ofEpochMilli(it.lastReviewedAt).atZone(zone).toLocalDate()) }
+            }
+            val (currentStreak, longestStreak) = computeStreaks(activeDates, today)
+
+            val dayFormatter = DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
+            val forecast = (1..7).map { offset ->
+                val date = today.plusDays(offset.toLong())
+                val startMs = date.atStartOfDay(zone).toInstant().toEpochMilli()
+                val endMs = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                val count = reviews.count { it.dueAt in startMs until endMs }
+                DayForecast(
+                    date = date,
+                    label = date.format(dayFormatter),
+                    dueCount = count,
+                )
+            }
+
+            val mastery = (5 downTo 1).mapNotNull { level ->
+                val refs = jlptRefs[level].orEmpty()
+                if (refs.isEmpty()) return@mapNotNull null
+                val studied = refs.count { it.character in kanjiByChar }
+                val mature = refs.count { (kanjiByChar[it.character]?.intervalDays ?: 0.0) >= 21.0 }
+                JlptMasterySummary(
+                    level = level,
+                    total = refs.size,
+                    studied = studied,
+                    mature = mature,
+                )
+            }
+
+            val allTrouble = kanjiReviews
+                .filter(ReviewScheduler::isTroubleReview)
+                .sortedWith(
+                    compareByDescending<ReviewRecord> { it.lapses }
+                        .thenByDescending { it.difficulty ?: 0.0 }
+                        .thenBy { it.stability ?: it.intervalDays },
+                )
+            val troubleTop = allTrouble.take(12)
+            val troubleSummaries = if (troubleTop.isEmpty()) {
+                emptyMap()
+            } else {
+                reference.getKanjiSummaries(troubleTop.map { it.id })
+            }
+            val troubleItems = troubleTop.mapNotNull { rev ->
+                val summary = troubleSummaries[rev.id] ?: return@mapNotNull null
+                TroubleKanjiItem(
+                    code = summary.code,
+                    character = summary.character,
+                    meaning = summary.meaning,
+                    lapses = rev.lapses,
+                    difficulty = rev.difficulty,
+                    intervalDays = rev.intervalDays,
+                )
+            }
+
+            ProgressState.Ready(
+                dueKanji = kanjiReviews.count { it.dueAt <= now },
+                dueWords = reviews.count { it.type == ReviewType.WORD && it.dueAt <= now },
+                favoriteKanji = favorites.count { it.type == ReviewType.KANJI },
+                favoriteWords = favorites.count { it.type == ReviewType.WORD },
+                reviewedToday = reviews.count { it.lastReviewedAt >= localStart },
+                currentStreakDays = currentStreak,
+                longestStreakDays = longestStreak,
+                forecastNext7Days = forecast,
+                jlptMastery = mastery,
+                troubleKanji = troubleItems,
+                troubleKanjiCount = allTrouble.size,
+                sessions = sessions,
+            ) as ProgressState
+        }.emitLoadingOnce(ProgressState.Loading)
+    }
+
+    internal fun computeStreaks(dates: Set<LocalDate>, today: LocalDate): Pair<Int, Int> {
+        if (dates.isEmpty()) return 0 to 0
+        val sorted = dates.sorted()
+        var longest = 1
+        var run = 1
+        for (i in 1 until sorted.size) {
+            if (sorted[i - 1].plusDays(1) == sorted[i]) {
+                run += 1
+                if (run > longest) longest = run
+            } else {
+                run = 1
+            }
+        }
+        var current = 0
+        var cursor = if (today in dates) today else today.minusDays(1)
+        while (cursor in dates) {
+            current += 1
+            cursor = cursor.minusDays(1)
+        }
+        return current to longest
+    }
 
     fun observeSequenceLevels(family: StudySequenceFamily): Flow<SequenceLevelsState> {
         val refsFlow = cachedOneShot { reference.listStudyDeckRefs(family) }
@@ -481,6 +593,7 @@ class StudyCatalog(
         val reviews: List<ReviewRecord>,
         val sets: List<StudySetSummary>,
         val memberSetIds: Set<String>,
+        val note: String,
     )
 
     fun observeKanjiDetail(code: Int): Flow<KanjiDetailState> {
@@ -491,14 +604,18 @@ class StudyCatalog(
             store.reviews,
             store.sets,
             store.observeContainingSetIds(ReviewType.KANJI, character),
-        ) { favorites, reviews, sets, memberSetIds ->
-            KanjiUserSnapshot(favorites, reviews, sets, memberSetIds)
+            store.observeNote(ReviewType.KANJI, character),
+        ) { favorites, reviews, sets, memberSetIds, note ->
+            KanjiUserSnapshot(favorites, reviews, sets, memberSetIds, note.orEmpty())
         }
         return combine(detailFlow, userSnapshotFlow, clockTick) { detail, user, now ->
             if (detail == null) return@combine KanjiDetailState.NotFound
             val isSaved = user.favorites.any { it.type == ReviewType.KANJI && it.id == detail.summary.character }
             val review = user.reviews.firstOrNull { it.type == ReviewType.KANJI && it.id == detail.summary.character }
             val dueText = review?.let { formatDueStatus(it.dueAt, now, clock.zone) }
+            val recallPct = review?.let {
+                (scheduler.currentRetrievability(it, now) * 100.0).roundToInt().coerceIn(0, 100)
+            }
             val choices = user.sets.map { set ->
                 CollectionChoice(id = set.id, name = set.name, containsItem = set.id in user.memberSetIds)
             }
@@ -508,19 +625,35 @@ class StudyCatalog(
                 review = review,
                 dueText = dueText,
                 collectionChoices = choices,
+                note = user.note,
+                retrievabilityPercent = recallPct,
             ) as KanjiDetailState
         }.emitLoadingOnce(KanjiDetailState.Loading)
             .catch { emit(KanjiDetailState.Error(it.message ?: "Could not open this character.")) }
     }
 
     fun observeWordDetail(id: Long): Flow<WordDetailState> {
-        val wordFlow = cachedOneShot { reference.getWord(id) }
+        val wordAndKanjiFlow = cachedOneShot {
+            val word = reference.getWord(id)
+            val contained = if (word != null) {
+                val chars = extractKanjiCharacters(word.forms.joinToString(" "))
+                if (chars.isEmpty()) emptyList()
+                else {
+                    val map = reference.getKanjiSummaries(chars)
+                    chars.mapNotNull { map[it] }
+                }
+            } else {
+                emptyList()
+            }
+            word to contained
+        }
         return combine(
-            wordFlow,
+            wordAndKanjiFlow,
             store.favorites,
             store.sets,
             store.observeContainingSetIds(ReviewType.WORD, id.toString()),
-        ) { word, favorites, sets, memberSetIds ->
+            store.observeNote(ReviewType.WORD, id.toString()),
+        ) { (word, containedKanji), favorites, sets, memberSetIds, note ->
             if (word == null) return@combine WordDetailState.NotFound
             val isSaved = favorites.any { it.type == ReviewType.WORD && it.id == id.toString() }
             val choices = sets.map { set ->
@@ -530,6 +663,8 @@ class StudyCatalog(
                 word = word,
                 isSaved = isSaved,
                 collectionChoices = choices,
+                note = note.orEmpty(),
+                containedKanji = containedKanji,
             ) as WordDetailState
         }.emitLoadingOnce(WordDetailState.Loading)
             .catch { emit(WordDetailState.Error(it.message ?: "Could not open this word.")) }
@@ -572,6 +707,9 @@ class StudyCatalog(
 
     suspend fun toggleFavorite(type: ReviewType, id: String, saved: Boolean) =
         store.toggleFavorite(type, id, saved)
+
+    suspend fun saveNote(type: ReviewType, id: String, text: String) =
+        store.saveNote(type, id, text)
 
     suspend fun setCollectionMembership(setId: String, type: ReviewType, itemId: String, member: Boolean) {
         if (member) store.addSetItem(setId, type, itemId)

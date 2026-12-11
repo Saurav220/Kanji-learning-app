@@ -3,6 +3,7 @@ package com.kanjiforge.app.data.user
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -23,6 +24,8 @@ import com.kanjiforge.app.domain.StudySet
 import com.kanjiforge.app.domain.StudySetMember
 import com.kanjiforge.app.domain.StudySetSummary
 import com.kanjiforge.app.domain.StudyStore
+import com.kanjiforge.app.domain.ThemeMode
+import com.kanjiforge.app.domain.UserNote
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -37,6 +40,7 @@ class StudyRepository(
     private val context: Context,
     private val scheduler: ReviewScheduler = ReviewScheduler(),
     private val clock: Clock = Clock.systemDefaultZone(),
+    private val onDataChanged: () -> Unit = {},
 ) : StudyStore {
     private val dao = database.studyDao()
     private val dailyNewKey = intPreferencesKey("daily_new")
@@ -46,6 +50,12 @@ class StudyRepository(
     private val repeatWrongKey = booleanPreferencesKey("repeat_wrong_answers")
     private val autoPlayAudioKey = booleanPreferencesKey("auto_play_audio")
     private val amoledDarkKey = booleanPreferencesKey("amoled_dark")
+    private val themeModeKey = stringPreferencesKey("theme_mode")
+    private val desiredRetentionKey = doublePreferencesKey("desired_retention")
+    private val reminderEnabledKey = booleanPreferencesKey("reminder_enabled")
+    private val reminderHourKey = intPreferencesKey("reminder_hour")
+    private val reminderMinuteKey = intPreferencesKey("reminder_minute")
+    private val guidedStrokeCheckKey = booleanPreferencesKey("guided_stroke_check")
 
     override val preferences: Flow<StudyPreferences> = context.studyPreferences.data.map(::readPreferences)
 
@@ -58,6 +68,10 @@ class StudyRepository(
     }
 
     override val sessions: Flow<List<SessionRecord>> = dao.observeSessions(200).map { rows ->
+        rows.map { it.toModel() }
+    }
+
+    override val notes: Flow<List<UserNote>> = dao.observeNotes().map { rows ->
         rows.map { it.toModel() }
     }
 
@@ -82,6 +96,9 @@ class StudyRepository(
     override fun observeContainingSetIds(type: ReviewType, itemId: String): Flow<Set<String>> =
         dao.observeContainingSetIds(type.name.lowercase(), itemId).map { it.toSet() }
 
+    override fun observeNote(type: ReviewType, id: String): Flow<String?> =
+        dao.observeNote(type.name.lowercase(), id).map { it?.text }
+
     override suspend fun getSetItems(setId: String): List<StudySetMember> =
         dao.setItems(setId).map { it.toModel() }
 
@@ -92,12 +109,44 @@ class StudyRepository(
         now: Long?,
     ): ReviewRecord {
         val timestamp = now ?: clock.millis()
-        return database.withTransaction {
+        val desiredRetention = preferences.first().desiredRetention.coerceIn(0.70, 0.99)
+        val saved = database.withTransaction {
             val kind = type.name.lowercase()
             val previous = dao.findReview(kind, id)?.toModel()
-            val updated = scheduler.schedule(previous, rating, timestamp, type = type, id = id)
+            val updated = scheduler.schedule(
+                previous = previous,
+                rating = rating,
+                now = timestamp,
+                type = type,
+                id = id,
+                desiredRetention = desiredRetention,
+            )
             dao.saveReview(updated.toEntity())
             updated
+        }
+        onDataChanged()
+        return saved
+    }
+
+    override suspend fun restoreReview(type: ReviewType, id: String, record: ReviewRecord?) {
+        val kind = type.name.lowercase()
+        database.withTransaction {
+            if (record == null) {
+                dao.deleteReview(kind, id)
+            } else {
+                dao.saveReview(record.copy(type = type, id = id).toEntity())
+            }
+        }
+        onDataChanged()
+    }
+
+    override suspend fun saveNote(type: ReviewType, id: String, text: String, now: Long?) {
+        val kind = type.name.lowercase()
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            dao.deleteNote(kind, id)
+        } else {
+            dao.saveNote(UserNoteEntity(kind, id, trimmed, now ?: clock.millis()))
         }
     }
 
@@ -106,6 +155,7 @@ class StudyRepository(
             dao.insertSession(session.toEntity())
             dao.trimSessions()
         }
+        onDataChanged()
     }
 
     override suspend fun toggleFavorite(type: ReviewType, id: String, saved: Boolean, now: Long?) {
@@ -175,13 +225,20 @@ class StudyRepository(
     override suspend fun updatePreferences(transform: (StudyPreferences) -> StudyPreferences) {
         context.studyPreferences.edit { settings ->
             val updated = transform(readPreferences(settings))
+            val resolvedTheme = updated.effectiveThemeMode
             settings[dailyNewKey] = updated.dailyNew.coerceIn(1, 100)
             settings[dailyNewDefaultMigrationKey] = true
             settings[cardDirectionKey] = updated.cardDirection.name
             settings[quizPromptKey] = updated.quizPrompt.name
             settings[repeatWrongKey] = updated.repeatWrongAnswers
             settings[autoPlayAudioKey] = updated.autoPlayAudio
-            settings[amoledDarkKey] = updated.amoledDark
+            settings[amoledDarkKey] = resolvedTheme == ThemeMode.AMOLED
+            settings[themeModeKey] = resolvedTheme.name
+            settings[desiredRetentionKey] = updated.desiredRetention.coerceIn(0.70, 0.99)
+            settings[reminderEnabledKey] = updated.reminderEnabled
+            settings[reminderHourKey] = updated.reminderHour.coerceIn(0, 23)
+            settings[reminderMinuteKey] = updated.reminderMinute.coerceIn(0, 59)
+            settings[guidedStrokeCheckKey] = updated.guidedStrokeCheck
         }
     }
 
@@ -195,6 +252,9 @@ class StudyRepository(
                 val model = row.toModel()
                 "${model.type.name.lowercase()}:${model.id}" to model
             }
+            val noteRows = dao.allNotes()
+                .filter { it.text.isNotBlank() }
+                .associate { "${it.type.lowercase()}:${it.itemId}" to it.text }
             BackupPayload(
                 favorites = saved.filter { it.type == "kanji" }.map { it.itemId }.distinct(),
                 favoriteWords = saved.filter { it.type == "word" }.mapNotNull { it.itemId.toLongOrNull() }.distinct(),
@@ -211,6 +271,7 @@ class StudyRepository(
                 reviews = reviewRows,
                 sessions = dao.allSessions().take(200).map { it.toModel() },
                 preferences = prefs,
+                notes = noteRows,
             )
         }
     }
@@ -243,6 +304,13 @@ class StudyRepository(
                     dao.saveReview(incoming.toEntity())
                 }
             }
+            value.notes.forEach { (key, text) ->
+                val parts = key.split(":", limit = 2)
+                if (parts.size == 2 && parts[1].isNotBlank() && text.isNotBlank()) {
+                    val type = if (parts[0].equals("word", ignoreCase = true)) "word" else "kanji"
+                    dao.saveNote(UserNoteEntity(type, parts[1], text.trim(), now))
+                }
+            }
             val sessionRows = (dao.allSessions().map { it.toModel() } + value.sessions)
                 .distinctBy { it.id }
                 .sortedByDescending { it.finishedAt }
@@ -251,23 +319,44 @@ class StudyRepository(
             sessionRows.forEach { dao.insertSession(it.toEntity()) }
         }
         updatePreferences { value.preferences }
+        onDataChanged()
     }
 
-    private fun readPreferences(values: Preferences): StudyPreferences = StudyPreferences(
-        dailyNew = if (values[dailyNewDefaultMigrationKey] == true) {
-            values[dailyNewKey]?.coerceIn(1, 100) ?: 100
-        } else {
-            100
-        },
-        cardDirection = runCatching {
-            CardDirection.valueOf(values[cardDirectionKey] ?: "MEANING")
-        }.getOrDefault(CardDirection.MEANING),
-        quizPrompt = runCatching {
-            QuizPrompt.valueOf(values[quizPromptKey] ?: QuizPrompt.MEANING.name)
-        }.getOrDefault(QuizPrompt.MEANING),
-        repeatWrongAnswers = values[repeatWrongKey] ?: false,
-        autoPlayAudio = values[autoPlayAudioKey] ?: false,
-        amoledDark = values[amoledDarkKey] ?: false,
+    private fun readPreferences(values: Preferences): StudyPreferences {
+        val amoled = values[amoledDarkKey] ?: false
+        val savedTheme = values[themeModeKey]?.let { raw ->
+            runCatching { ThemeMode.valueOf(raw) }.getOrNull()
+        } ?: if (amoled) ThemeMode.AMOLED else ThemeMode.DARK
+        return StudyPreferences(
+            dailyNew = if (values[dailyNewDefaultMigrationKey] == true) {
+                values[dailyNewKey]?.coerceIn(1, 100) ?: 100
+            } else {
+                100
+            },
+            cardDirection = runCatching {
+                CardDirection.valueOf(values[cardDirectionKey] ?: "MEANING")
+            }.getOrDefault(CardDirection.MEANING),
+            quizPrompt = runCatching {
+                QuizPrompt.valueOf(values[quizPromptKey] ?: QuizPrompt.MEANING.name)
+            }.getOrDefault(QuizPrompt.MEANING),
+            repeatWrongAnswers = values[repeatWrongKey] ?: false,
+            autoPlayAudio = values[autoPlayAudioKey] ?: false,
+            amoledDark = savedTheme == ThemeMode.AMOLED,
+            themeMode = savedTheme,
+            desiredRetention = (values[desiredRetentionKey] ?: ReviewScheduler.DEFAULT_DESIRED_RETENTION)
+                .coerceIn(0.70, 0.99),
+            reminderEnabled = values[reminderEnabledKey] ?: false,
+            reminderHour = (values[reminderHourKey] ?: 20).coerceIn(0, 23),
+            reminderMinute = (values[reminderMinuteKey] ?: 0).coerceIn(0, 59),
+            guidedStrokeCheck = values[guidedStrokeCheckKey] ?: true,
+        )
+    }
+
+    private fun UserNoteEntity.toModel() = UserNote(
+        type = if (type.equals("word", ignoreCase = true)) ReviewType.WORD else ReviewType.KANJI,
+        id = itemId,
+        text = text,
+        updatedAt = updatedAt,
     )
 
     private fun FavoriteEntity.toModel() = FavoriteRecord(

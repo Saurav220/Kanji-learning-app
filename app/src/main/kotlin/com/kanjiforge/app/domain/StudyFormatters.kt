@@ -27,6 +27,17 @@ fun formatInterval(intervalDays: Double): String {
     }
 }
 
+fun formatCompactInterval(intervalDays: Double): String {
+    if (!intervalDays.isFinite() || intervalDays <= 0.0) return "1m"
+    return when {
+        intervalDays < 1.0 / 24.0 -> "${(intervalDays * 1440.0).roundToInt().coerceAtLeast(1)}m"
+        intervalDays < 1.0 -> "${(intervalDays * 24.0).roundToInt().coerceAtLeast(1)}h"
+        intervalDays < 30.0 -> "${intervalDays.roundToInt().coerceAtLeast(1)}d"
+        intervalDays < 365.0 -> "${trimTrailingZero(intervalDays / 30.0)}mo"
+        else -> "${trimTrailingZero(intervalDays / 365.0)}y"
+    }
+}
+
 private fun trimTrailingZero(value: Double): String {
     val rounded = (value * 10.0).roundToInt() / 10.0
     return if (rounded % 1.0 == 0.0) rounded.toInt().toString() else "%.1f".format(Locale.US, rounded)
@@ -77,6 +88,13 @@ fun Rating.displayLabel(): String = when (this) {
     Rating.HARD -> "Hard"
     Rating.GOOD -> "Good"
     Rating.EASY -> "Easy"
+}
+
+fun ThemeMode.displayLabel(): String = when (this) {
+    ThemeMode.SYSTEM -> "System"
+    ThemeMode.LIGHT -> "Washi Light"
+    ThemeMode.DARK -> "Charcoal"
+    ThemeMode.AMOLED -> "AMOLED"
 }
 
 fun StudyRatingFilter.displayLabel(): String = when (this) {

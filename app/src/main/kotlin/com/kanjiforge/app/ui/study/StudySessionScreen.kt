@@ -46,14 +46,16 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +79,10 @@ import com.kanjiforge.app.domain.CardDirection
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.SessionMode
+import com.kanjiforge.app.domain.StrokeMatchFeedback
+import com.kanjiforge.app.domain.StrokeMatcher
+import com.kanjiforge.app.domain.StrokePoint
+import com.kanjiforge.app.domain.SvgPathSampler
 import com.kanjiforge.app.domain.displayLabel
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.ForgeProgressBar
@@ -86,6 +92,7 @@ import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalSpeechSpeaker
 import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.MetricTile
+import com.kanjiforge.app.ui.components.RatingButtons
 import com.kanjiforge.app.ui.components.ReadingChipRow
 import com.kanjiforge.app.ui.components.RecessedKanjiFrame
 import com.kanjiforge.app.ui.components.StrokeOrderControls
@@ -214,6 +221,8 @@ fun StudySessionScreen(
                 state = current,
                 onReveal = viewModel::reveal,
                 onRate = viewModel::rate,
+                onUndo = viewModel::undoLastRating,
+                onToggleGuidedStrokeCheck = viewModel::toggleGuidedStrokeCheck,
                 onSelectQuizOption = viewModel::selectQuizOption,
                 onAdvanceQuiz = viewModel::advanceAfterQuiz,
             )
@@ -274,6 +283,8 @@ private fun ActiveSessionContent(
     state: StudySessionUiState.Active,
     onReveal: () -> Unit,
     onRate: (Rating) -> Unit,
+    onUndo: () -> Unit,
+    onToggleGuidedStrokeCheck: (Boolean) -> Unit,
     onSelectQuizOption: (String?) -> Unit,
     onAdvanceQuiz: () -> Unit,
 ) {
@@ -283,6 +294,7 @@ private fun ActiveSessionContent(
     val haptics = rememberKanjiHaptics()
     val reduceMotion = rememberReduceMotion()
     val themeColors = KanjiForgeTheme.colors
+    var writingSuggestedRating by remember(state.index, card.summary.code) { mutableStateOf<Rating?>(null) }
     val modeLabel = when (state.mode) {
         SessionMode.CARDS -> "Flashcards"
         SessionMode.QUIZ -> state.quizFocus?.let { "Multiple choice · ${it.displayLabel()}" } ?: "Multiple choice"
@@ -321,7 +333,25 @@ private fun ActiveSessionContent(
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(12.dp))
+                if (state.canUndo && state.mode != SessionMode.QUIZ) {
+                    TextButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            onUndo()
+                        },
+                        enabled = !state.isSubmitting,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.Undo,
+                            contentDescription = "Undo last rating",
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Undo", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = "${state.index + 1} / ${state.total}",
                     style = MaterialTheme.typography.labelMedium,
@@ -375,7 +405,13 @@ private fun ActiveSessionContent(
                         )
                     }
                 }
-                SessionMode.WRITING -> WritingBody(cardIndex = shown.index, card = shownCard)
+                SessionMode.WRITING -> WritingBody(
+                    cardIndex = shown.index,
+                    card = shownCard,
+                    guidedCheckEnabled = shown.guidedStrokeCheck,
+                    onToggleGuidedCheck = onToggleGuidedStrokeCheck,
+                    onSuggestedRatingChange = { writingSuggestedRating = it },
+                )
             }
         }
 
@@ -406,7 +442,11 @@ private fun ActiveSessionContent(
                                     Text("Reveal answer", style = MaterialTheme.typography.labelLarge)
                                 }
                             } else {
-                                RatingButtons(enabled = !state.isSubmitting, onRate = onRate)
+                                RatingButtons(
+                                    enabled = !state.isSubmitting,
+                                    previews = card.ratingPreviews,
+                                    onRate = onRate,
+                                )
                             }
                         }
 
@@ -490,7 +530,13 @@ private fun ActiveSessionContent(
                         }
 
                         SessionMode.WRITING -> {
-                            RatingButtons(enabled = !state.isSubmitting, showHeader = false, onRate = onRate)
+                            RatingButtons(
+                                enabled = !state.isSubmitting,
+                                showHeader = false,
+                                previews = card.ratingPreviews,
+                                suggestedRating = writingSuggestedRating,
+                                onRate = onRate,
+                            )
                         }
                     }
                 }
@@ -656,6 +702,30 @@ private fun FlashcardBody(
                             ) {
                                 meta.forEach { label ->
                                     MetaPill(text = label)
+                                }
+                            }
+                        }
+
+                        if (card.userNote.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        "PERSONAL NOTE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        card.userNote,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
                                 }
                             }
                         }
@@ -830,12 +900,22 @@ private fun QuizBody(
 private fun WritingBody(
     cardIndex: Int,
     card: StudyCardState,
+    guidedCheckEnabled: Boolean,
+    onToggleGuidedCheck: (Boolean) -> Unit,
+    onSuggestedRatingChange: (Rating?) -> Unit,
 ) {
     val strokes = card.detail.strokePaths
+    val expectedSamples = remember(card.summary.code, strokes) {
+        strokes.map { SvgPathSampler.samplePath(it) }
+    }
     val haptics = rememberKanjiHaptics()
-    val colors = KanjiForgeTheme.colors
     var isDrawing by remember { mutableStateOf(false) }
     var drawnPaths by remember(cardIndex, card.summary.code) { mutableStateOf<List<List<Offset>>>(emptyList()) }
+    var matchedStrokeCount by remember(cardIndex, card.summary.code) { mutableStateOf(0) }
+    var mistakes by remember(cardIndex, card.summary.code) { mutableStateOf(0) }
+    var hintsUsed by remember(cardIndex, card.summary.code) { mutableStateOf(0) }
+    var hintStrokeIndex by remember(cardIndex, card.summary.code) { mutableStateOf<Int?>(null) }
+    var feedbackText by remember(cardIndex, card.summary.code) { mutableStateOf<String?>(null) }
     val playbackController = rememberStrokePlaybackController(
         resetKey = cardIndex to card.summary.code,
         totalStrokes = strokes.size,
@@ -843,16 +923,27 @@ private fun WritingBody(
     )
     val playback = playbackController.state
     val hasReadings = card.detail.on.isNotEmpty() || card.detail.kun.isNotEmpty()
+    val guidedActive = guidedCheckEnabled && strokes.isNotEmpty()
+    val isGuidedComplete = guidedActive && matchedStrokeCount >= strokes.size
+
+    LaunchedEffect(cardIndex, card.summary.code, guidedActive, matchedStrokeCount, mistakes, hintsUsed) {
+        if (isGuidedComplete) {
+            onSuggestedRatingChange(StrokeMatcher.suggestRating(strokes.size, mistakes, hintsUsed))
+        } else {
+            onSuggestedRatingChange(null)
+        }
+    }
 
     @Composable
     fun WritingPadSurface(modifier: Modifier) {
         Box(modifier) {
             if (strokes.isNotEmpty()) {
                 val showBgGuide = playback.showGuide && !playback.isPlaying
-                val activeVisible = if (playback.isPlaying || (!playback.showGuide && playback.visibleCount > 0)) {
-                    playback.visibleCount
-                } else {
-                    0
+                val activeVisible = when {
+                    playback.isPlaying -> playback.visibleCount
+                    guidedActive -> maxOf(matchedStrokeCount, if (!playback.showGuide) playback.visibleCount else 0)
+                    !playback.showGuide && playback.visibleCount > 0 -> playback.visibleCount
+                    else -> 0
                 }
                 StrokePathCanvas(
                     paths = strokes,
@@ -860,6 +951,7 @@ private fun WritingBody(
                     showGuide = showBgGuide,
                     activeCount = activeVisible,
                     drawBackground = true,
+                    hintStrokeIndex = hintStrokeIndex,
                 )
             } else {
                 StrokePathCanvas(
@@ -872,7 +964,51 @@ private fun WritingBody(
             }
             KanjiDrawingPad(
                 paths = drawnPaths,
-                onPathsChange = { drawnPaths = it },
+                onPathsChange = { updated ->
+                    if (!guidedActive || playback.isPlaying) {
+                        drawnPaths = updated
+                        return@KanjiDrawingPad
+                    }
+                    if (updated.size <= drawnPaths.size) {
+                        drawnPaths = updated
+                        return@KanjiDrawingPad
+                    }
+                    if (matchedStrokeCount >= expectedSamples.size) {
+                        return@KanjiDrawingPad
+                    }
+                    val latestStroke = updated.last().map { StrokePoint(it.x, it.y) }
+                    val expected = expectedSamples[matchedStrokeCount]
+                    val result = StrokeMatcher.evaluateStroke(latestStroke, expected)
+                    when (result.feedback) {
+                        StrokeMatchFeedback.MATCHED -> {
+                            haptics(KanjiHaptic.CONFIRM)
+                            matchedStrokeCount += 1
+                            hintStrokeIndex = null
+                            feedbackText = if (matchedStrokeCount >= strokes.size) {
+                                "All ${strokes.size} strokes matched!"
+                            } else {
+                                "Stroke $matchedStrokeCount of ${strokes.size} matched"
+                            }
+                            drawnPaths = emptyList()
+                        }
+                        StrokeMatchFeedback.WRONG_DIRECTION -> {
+                            haptics(KanjiHaptic.REJECT)
+                            mistakes += 1
+                            hintsUsed += 1
+                            hintStrokeIndex = matchedStrokeCount
+                            feedbackText = "Try stroke ${matchedStrokeCount + 1} in the opposite direction"
+                            drawnPaths = emptyList()
+                        }
+                        StrokeMatchFeedback.MISMATCH -> {
+                            haptics(KanjiHaptic.REJECT)
+                            mistakes += 1
+                            hintsUsed += 1
+                            hintStrokeIndex = matchedStrokeCount
+                            feedbackText = "Check stroke ${matchedStrokeCount + 1} — follow the highlighted guide"
+                            drawnPaths = emptyList()
+                        }
+                    }
+                },
                 onDrawingChanged = { isDrawing = it },
                 modifier = Modifier.matchParentSize(),
                 drawBackground = false,
@@ -907,12 +1043,31 @@ private fun WritingBody(
                             fontWeight = FontWeight.Medium,
                         )
                         if (strokes.isNotEmpty()) {
+                            val progressCount = if (guidedActive) matchedStrokeCount else drawnPaths.size
                             Text(
-                                "${drawnPaths.size} / ${strokes.size} strokes",
+                                "$progressCount / ${strokes.size} strokes",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isGuidedComplete) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    if (strokes.isNotEmpty()) {
+                        FilterChip(
+                            selected = guidedCheckEnabled,
+                            onClick = {
+                                haptics(KanjiHaptic.TICK)
+                                onToggleGuidedCheck(!guidedCheckEnabled)
+                                matchedStrokeCount = 0
+                                drawnPaths = emptyList()
+                                hintStrokeIndex = null
+                                feedbackText = null
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            label = { Text("Guided check") },
+                        )
                     }
                     Surface(
                         shape = CircleShape,
@@ -920,6 +1075,13 @@ private fun WritingBody(
                     ) {
                         JapaneseSpeechButton(card.spokenReading, contentDescription = "Play character reading")
                     }
+                }
+                if (!feedbackText.isNullOrBlank()) {
+                    Text(
+                        feedbackText.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (hintStrokeIndex != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
+                    )
                 }
                 if (hasReadings) {
                     ReadingChipRow(on = card.detail.on, kun = card.detail.kun)
@@ -930,6 +1092,7 @@ private fun WritingBody(
 
     @Composable
     fun DrawingActionRow() {
+        val canReset = drawnPaths.isNotEmpty() || matchedStrokeCount > 0 || hintStrokeIndex != null
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -937,9 +1100,16 @@ private fun WritingBody(
             OutlinedButton(
                 onClick = {
                     haptics(KanjiHaptic.TICK)
-                    drawnPaths = drawnPaths.dropLast(1)
+                    if (guidedActive) {
+                        if (matchedStrokeCount > 0) {
+                            matchedStrokeCount -= 1
+                            feedbackText = null
+                        }
+                    } else {
+                        drawnPaths = drawnPaths.dropLast(1)
+                    }
                 },
-                enabled = drawnPaths.isNotEmpty(),
+                enabled = if (guidedActive) matchedStrokeCount > 0 else drawnPaths.isNotEmpty(),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
@@ -951,8 +1121,13 @@ private fun WritingBody(
                 onClick = {
                     haptics(KanjiHaptic.TAP)
                     drawnPaths = emptyList()
+                    matchedStrokeCount = 0
+                    mistakes = 0
+                    hintsUsed = 0
+                    hintStrokeIndex = null
+                    feedbackText = null
                 },
-                enabled = drawnPaths.isNotEmpty(),
+                enabled = canReset,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
@@ -986,11 +1161,7 @@ private fun WritingBody(
                         showGuideToggle = true,
                         onToggleGuide = playbackController::toggleGuide,
                     )
-                    Text(
-                        "Compare by eye — handwriting isn't auto-scored. Rate your recall below.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    WritingHintText(guidedActive)
                 }
             }
         } else {
@@ -1015,68 +1186,21 @@ private fun WritingBody(
                     showGuideToggle = true,
                     onToggleGuide = playbackController::toggleGuide,
                 )
-                Text(
-                    "Compare by eye — handwriting isn't auto-scored. Rate your recall below.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                WritingHintText(guidedActive)
             }
         }
     }
 }
 
 @Composable
-private fun RatingButtons(
-    enabled: Boolean,
-    showHeader: Boolean = true,
-    onRate: (Rating) -> Unit,
-) {
-    val haptics = rememberKanjiHaptics()
-    val themeColors = KanjiForgeTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (showHeader) {
-            Text(
-                "Rate your recall",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Rating.entries.forEach { rating ->
-                val accent = when (rating) {
-                    Rating.AGAIN -> themeColors.ratingAgain
-                    Rating.HARD -> themeColors.ratingHard
-                    Rating.GOOD -> themeColors.ratingGood
-                    Rating.EASY -> themeColors.ratingEasy
-                }
-                OutlinedButton(
-                    onClick = {
-                        haptics(if (rating == Rating.AGAIN) KanjiHaptic.REJECT else KanjiHaptic.CONFIRM)
-                        onRate(rating)
-                    },
-                    enabled = enabled,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(0.75.dp, accent.copy(alpha = if (enabled) 0.45f else 0.2f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = accent.copy(alpha = if (enabled) 0.08f else 0.03f),
-                        contentColor = accent,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                ) {
-                    Text(
-                        rating.displayLabel(),
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            }
-        }
-    }
+private fun WritingHintText(guidedActive: Boolean) {
+    Text(
+        if (guidedActive) {
+            "Draw each stroke in order — matched strokes snap into place. Rate your recall below."
+        } else {
+            "Compare by eye — handwriting isn't auto-scored. Rate your recall below."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

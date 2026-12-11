@@ -291,7 +291,10 @@ class OutlierLibraryViewModel(private val reference: ReferenceCatalog) : ViewMod
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun KanaLibraryScreen(viewModel: KanaLibraryViewModel) {
+fun KanaLibraryScreen(
+    viewModel: KanaLibraryViewModel,
+    onStartPractice: (KanaScriptFilter, KanaPracticeMode, Boolean) -> Unit = { _, _, _ -> },
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val state = uiState.content
     val query = uiState.query
@@ -299,6 +302,7 @@ fun KanaLibraryScreen(viewModel: KanaLibraryViewModel) {
     val haptics = rememberKanjiHaptics()
     val colors = KanjiForgeTheme.colors
     var selectedKana by remember { mutableStateOf<KanaSummary?>(null) }
+    var includeDakuten by remember { mutableStateOf(false) }
     val chipColors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -355,6 +359,42 @@ fun KanaLibraryScreen(viewModel: KanaLibraryViewModel) {
                     colors = chipColors,
                     label = { Text("Katakana") },
                 )
+            }
+        }
+        item(key = "kana-practice-card", span = { GridItemSpan(maxLineSpan) }) {
+            ForgeCard {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Practice kana", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        FilterChip(
+                            selected = includeDakuten,
+                            onClick = {
+                                haptics(KanjiHaptic.TICK)
+                                includeDakuten = !includeDakuten
+                            },
+                            colors = chipColors,
+                            label = { Text("Include dakuten") },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                haptics(KanjiHaptic.TAP)
+                                onStartPractice(scriptFilter, KanaPracticeMode.QUIZ, includeDakuten)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                        ) { Text("Kana quiz") }
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = {
+                                haptics(KanjiHaptic.TAP)
+                                onStartPractice(scriptFilter, KanaPracticeMode.WRITING, includeDakuten)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                        ) { Text("Write kana") }
+                    }
+                }
             }
         }
 
@@ -503,7 +543,10 @@ fun KanaLibraryScreen(viewModel: KanaLibraryViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RadicalsLibraryScreen(viewModel: RadicalsLibraryViewModel) {
+fun RadicalsLibraryScreen(
+    viewModel: RadicalsLibraryViewModel,
+    onBrowseRadical: (Int) -> Unit = {},
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val state = uiState.content
     val query = uiState.query
@@ -514,7 +557,7 @@ fun RadicalsLibraryScreen(viewModel: RadicalsLibraryViewModel) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "radicals-heading") {
-            ScreenHeading("REFERENCE LIBRARY", "Radicals", "Recovered radical meanings and stroke data.")
+            ScreenHeading("REFERENCE LIBRARY", "Radicals", "Tap any radical to browse matching kanji.")
         }
         item(key = "radicals-search") {
             SearchBarField(
@@ -548,7 +591,7 @@ fun RadicalsLibraryScreen(viewModel: RadicalsLibraryViewModel) {
                     item(key = "radicals-empty") { EmptyMessage("No radicals found", "Try another search term.") }
                 } else {
                     items(current.items, key = { "radical-${it.code}" }, contentType = { "radical-card" }) { item ->
-                        ForgeCard {
+                        ForgeCard(onClick = { onBrowseRadical(item.code) }) {
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(14.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),

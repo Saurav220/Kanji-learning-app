@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **FSRS-5 interval previews, Target Retention & session Undo**: `RatingButtons` now display projected next-review intervals (`Again` / `Hard` / `Good` / `Easy`), `SettingsScreen` adds configurable Target Retention (`85%`, `90%`, `95%`), and Flashcards / Writing / Word Flashcards support single-step Undo.
+- **Animated stroke direction & offline Guided Stroke Check**: `StrokePathCanvas` animates stroke paths with `PathMeasure.getSegment` and stroke-start numbers; new pure-Kotlin `StrokeMatcher` + `SvgPathSampler` validate stroke order and direction offline during kanji and kana writing practice and suggest a recall rating.
+- **Word review everywhere**: Expanded `WordQuizController` & `WordQuizScreen` to support `QUIZ_MEANING`, `QUIZ_READING`, and `FLASHCARDS`, plus `DUE_WORDS` (launched from `TodayScreen`) and `COLLECTION` word sessions (launched from `CollectionDetailScreen`).
+- **Kana Quiz & Kana Writing Practice**: Added `KanaPracticeScreen` with Hiragana/Katakana and dakuten filters, 4-choice recognition quizzes, and guided stroke writing launched from `KanaLibraryScreen`.
+- **Interactive details & personal notes**: Added Room v3 `user_notes` (`MIGRATION_2_3`) + JSON v2 backup support, `PersonalNoteCard` on `KanjiDetailScreen` & `WordDetailScreen`, clickable radicals and component/sentence kanji chips, inline TTS on words and sentences, and FSRS-5 memory stats (`Stability`, `Difficulty`, `Recall %`, `Lapses`).
+- **Upgraded Progress insights & Trouble Kanji**: Added current/best study streaks, 7-day due forecast chart, JLPT N5–N1 mastery bars, and a `Trouble Kanji` leeches deck (`SessionSpec.TroubleKanji`).
+- **Washi Paper Light theme, offline reminders, & Home-screen widget**: Added `ThemeMode` (`System`, `Washi Light`, `Charcoal`, `AMOLED`), offline `AlarmManager` daily reminders (`StudyReminderScheduler` / `StudyReminderReceiver`), and a native Android home-screen due-count widget (`KanjiForgeWidgetProvider`).
+- **Web companion FSRS-5 parity**: Ported the 19-parameter FSRS-5 model (`src/core/fsrs.ts`) into `src/core/state.ts` and `src/ui/App.tsx`, with unit tests in `tests/fsrs.test.mjs`.
+
 ## [1.1.0] - 2026-12-03
 
 ### Added

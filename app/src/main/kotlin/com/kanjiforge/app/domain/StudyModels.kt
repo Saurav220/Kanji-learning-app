@@ -7,6 +7,7 @@ enum class ReviewType { KANJI, WORD }
 enum class SessionMode { CARDS, QUIZ, WRITING }
 enum class CardDirection { MEANING, READING, KANJI }
 enum class QuizPrompt { MEANING, READING, WORD, SENTENCE, MIXED }
+enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED }
 
 data class ReviewRecord(
     val type: ReviewType,
@@ -44,6 +45,44 @@ data class StudyPreferences(
     val repeatWrongAnswers: Boolean = false,
     val autoPlayAudio: Boolean = false,
     val amoledDark: Boolean = false,
+    val themeMode: ThemeMode = if (amoledDark) ThemeMode.AMOLED else ThemeMode.DARK,
+    val desiredRetention: Double = ReviewScheduler.DEFAULT_DESIRED_RETENTION,
+    val reminderEnabled: Boolean = false,
+    val reminderHour: Int = 20,
+    val reminderMinute: Int = 0,
+    val guidedStrokeCheck: Boolean = true,
+) {
+    val effectiveThemeMode: ThemeMode
+        get() = if (themeMode == ThemeMode.DARK && amoledDark) ThemeMode.AMOLED else themeMode
+}
+
+data class UserNote(
+    val type: ReviewType,
+    val id: String,
+    val text: String,
+    val updatedAt: Long,
+)
+
+data class DayForecast(
+    val date: LocalDate,
+    val label: String,
+    val dueCount: Int,
+)
+
+data class JlptMasterySummary(
+    val level: Int,
+    val total: Int,
+    val studied: Int,
+    val mature: Int,
+)
+
+data class TroubleKanjiItem(
+    val code: Int,
+    val character: String,
+    val meaning: String,
+    val lapses: Int,
+    val difficulty: Double?,
+    val intervalDays: Double,
 )
 
 data class StudySet(
@@ -87,4 +126,5 @@ data class BackupPayload(
     val reviews: Map<String, ReviewRecord>,
     val sessions: List<SessionRecord>,
     val preferences: StudyPreferences,
+    val notes: Map<String, String> = emptyMap(),
 )

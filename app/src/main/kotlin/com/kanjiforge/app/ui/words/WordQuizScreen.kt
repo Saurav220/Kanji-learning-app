@@ -13,6 +13,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -46,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,12 +66,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.ForgeProgressBar
 import com.kanjiforge.app.ui.components.JapaneseSpeechButton
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalSpeechSpeaker
 import com.kanjiforge.app.ui.components.MetricTile
+import com.kanjiforge.app.ui.components.RatingButtons
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.components.rememberReduceMotion
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
@@ -188,6 +193,9 @@ fun WordQuizScreen(
         is WordQuizUiState.Active -> {
             ActiveWordQuizContent(
                 state = current,
+                onReveal = viewModel::reveal,
+                onRate = viewModel::rate,
+                onUndo = viewModel::undoLastRating,
                 onSelectOption = viewModel::selectOption,
                 onAdvance = viewModel::advance,
             )
@@ -247,16 +255,25 @@ private fun WordQuizOutcomeShell(
 @Composable
 private fun ActiveWordQuizContent(
     state: WordQuizUiState.Active,
+    onReveal: () -> Unit,
+    onRate: (Rating) -> Unit,
+    onUndo: () -> Unit,
     onSelectOption: (String?) -> Unit,
     onAdvance: () -> Unit,
 ) {
     val card = state.card
-    val answered = card.selectedAnswer != null
+    val isFlashcards = state.studyMode == WordStudyMode.FLASHCARDS
+    val answered = if (isFlashcards) card.revealed else card.selectedAnswer != null
     val speech = LocalSpeechSpeaker.current
     val speechReady by speech.isReady.collectAsStateWithLifecycle()
     val haptics = rememberKanjiHaptics()
     val reduceMotion = rememberReduceMotion()
     val themeColors = KanjiForgeTheme.colors
+    val modeTitle = when (state.studyMode) {
+        WordStudyMode.QUIZ_MEANING -> "Word quiz"
+        WordStudyMode.QUIZ_READING -> "Reading quiz"
+        WordStudyMode.FLASHCARDS -> "Word flashcards"
+    }
 
     LaunchedEffect(state.index, card.word.id, answered, state.autoPlayAudio, speechReady) {
         if (answered && state.autoPlayAudio && speechReady && card.spokenReading.isNotBlank()) {
@@ -281,13 +298,30 @@ private fun ActiveWordQuizContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Word quiz · ${state.headerSubtitle}",
+                    text = "$modeTitle · ${state.headerSubtitle}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(12.dp))
+                if (isFlashcards && state.canUndo) {
+                    TextButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            onUndo()
+                        },
+                        enabled = !state.isSubmitting,
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.Undo,
+                            contentDescription = "Undo last rating",
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Undo", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = "${state.index + 1} / ${state.total}",
                     style = MaterialTheme.typography.labelMedium,
@@ -317,15 +351,24 @@ private fun ActiveWordQuizContent(
                 snapshotHolder.value = state
             }
             val shown = snapshotHolder.value
-            WordQuizBody(
-                card = shown.card,
-                reduceMotion = reduceMotion,
-                isSubmitting = shown.isSubmitting,
-                onSelectOption = { option ->
-                    haptics(if (option == shown.card.correctAnswer) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
-                    onSelectOption(option)
-                },
-            )
+            if (shown.studyMode == WordStudyMode.FLASHCARDS) {
+                WordFlashcardBody(
+                    card = shown.card,
+                    reduceMotion = reduceMotion,
+                    onReveal = onReveal,
+                )
+            } else {
+                WordQuizBody(
+                    card = shown.card,
+                    studyMode = shown.studyMode,
+                    reduceMotion = reduceMotion,
+                    isSubmitting = shown.isSubmitting,
+                    onSelectOption = { option ->
+                        haptics(if (option == shown.card.correctAnswer) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
+                        onSelectOption(option)
+                    },
+                )
+            }
         }
 
         Surface(
@@ -341,7 +384,26 @@ private fun ActiveWordQuizContent(
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (card.selectedAnswer == null) {
+                    if (isFlashcards) {
+                        if (!card.revealed) {
+                            Button(
+                                onClick = {
+                                    haptics(KanjiHaptic.TAP)
+                                    onReveal()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                            ) {
+                                Text("Reveal answer", style = MaterialTheme.typography.labelLarge)
+                            }
+                        } else {
+                            RatingButtons(
+                                enabled = !state.isSubmitting,
+                                previews = card.ratingPreviews,
+                                onRate = onRate,
+                            )
+                        }
+                    } else if (card.selectedAnswer == null) {
                         OutlinedButton(
                             onClick = {
                                 haptics(KanjiHaptic.TAP)
@@ -422,8 +484,173 @@ private fun ActiveWordQuizContent(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun WordFlashcardBody(
+    card: WordQuizCardState,
+    reduceMotion: Boolean,
+    onReveal: () -> Unit,
+) {
+    val themeColors = KanjiForgeTheme.colors
+    val scrollState = rememberScrollState()
+    val haptics = rememberKanjiHaptics()
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = if (!card.revealed) Arrangement.Center else Arrangement.Top,
+    ) {
+        ForgeCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (!card.revealed) {
+                        Modifier.clickable {
+                            haptics(KanjiHaptic.TAP)
+                            onReveal()
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = if (!card.revealed) 280.dp else 0.dp)
+                    .padding(26.dp),
+                verticalArrangement = if (!card.revealed) Arrangement.Center else Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    "Vocabulary",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!card.revealed) Spacer(Modifier.height(14.dp))
+                Text(
+                    text = card.promptForm,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 46.sp,
+                    lineHeight = 54.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (!card.revealed) {
+                    Spacer(Modifier.height(18.dp))
+                    Text(
+                        "Tap card to reveal",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = card.revealed,
+                    enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(200)),
+                    exit = ExitTransition.None,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = card.meaning.ifBlank { "Meaning unavailable" },
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (card.readings.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        card.readings.forEach { reading ->
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = themeColors.readingOnContainer,
+                                                border = BorderStroke(0.75.dp, themeColors.onReadingOn.copy(alpha = 0.25f)),
+                                            ) {
+                                                Text(
+                                                    text = reading,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = themeColors.onReadingOn,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (card.romaji.isNotBlank()) {
+                                    Text(
+                                        text = card.romaji,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (card.spokenReading.isNotBlank()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    JapaneseSpeechButton(
+                                        text = card.spokenReading,
+                                        contentDescription = "Play word reading",
+                                    )
+                                }
+                            }
+                        }
+                        if (card.word.glosses.size > 1) {
+                            Text(
+                                text = card.word.glosses.drop(1).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (card.userNote.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        "PERSONAL NOTE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        card.userNote,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun WordQuizBody(
     card: WordQuizCardState,
+    studyMode: WordStudyMode,
     reduceMotion: Boolean,
     isSubmitting: Boolean,
     onSelectOption: (String) -> Unit,
@@ -432,7 +659,7 @@ private fun WordQuizBody(
     val scrollState = rememberScrollState()
     val optionLabels = listOf("A", "B", "C", "D")
     val answered = card.selectedAnswer != null
-    val hasReadingReveal = card.readings.isNotEmpty() || card.romaji.isNotBlank()
+    val hasReadingReveal = card.readings.isNotEmpty() || card.romaji.isNotBlank() || card.meaning.isNotBlank()
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 20.dp, vertical = 12.dp),
@@ -445,7 +672,7 @@ private fun WordQuizBody(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    "What does this word mean?",
+                    if (studyMode == WordStudyMode.QUIZ_READING) "How is this word read?" else "What does this word mean?",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -458,6 +685,14 @@ private fun WordQuizBody(
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                if (studyMode == WordStudyMode.QUIZ_READING && card.meaning.isNotBlank()) {
+                    Text(
+                        text = card.meaning,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 AnimatedVisibility(
                     visible = answered && hasReadingReveal,
                     enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(200)),
@@ -477,7 +712,7 @@ private fun WordQuizBody(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                if (card.readings.isNotEmpty()) {
+                                if (studyMode == WordStudyMode.QUIZ_MEANING && card.readings.isNotEmpty()) {
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -504,6 +739,13 @@ private fun WordQuizBody(
                                         text = card.romaji,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (studyMode == WordStudyMode.QUIZ_READING && card.meaning.isNotBlank()) {
+                                    Text(
+                                        text = card.meaning,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
                             }

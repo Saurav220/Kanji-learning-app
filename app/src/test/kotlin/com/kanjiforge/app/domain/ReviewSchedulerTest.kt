@@ -128,4 +128,28 @@ class ReviewSchedulerTest {
         assertEquals(4, updated.repetitions)
         assertEquals(legacy.firstReviewedAt, updated.firstReviewedAt)
     }
+
+    @Test
+    fun previewIntervals_andDesiredRetentionScaling_andTroubleDetection() {
+        val previews = scheduler.previewIntervals(previous = null, now = t0, desiredRetention = 0.90)
+        assertEquals(4, previews.size)
+        assertEquals(ReviewScheduler.RELEARN_INTERVAL_DAYS, previews[Rating.AGAIN]!!, 1e-9)
+        assertTrue(previews[Rating.HARD]!! < previews[Rating.GOOD]!!)
+        assertTrue(previews[Rating.GOOD]!! < previews[Rating.EASY]!!)
+
+        val first = scheduler.schedule(null, Rating.GOOD, t0, ReviewType.KANJI, "日")
+        val nextAt = t0 + (first.intervalDays * dayMs).toLong()
+        val r85 = scheduler.schedule(first, Rating.GOOD, nextAt, desiredRetention = 0.85)
+        val r90 = scheduler.schedule(first, Rating.GOOD, nextAt, desiredRetention = 0.90)
+        val r95 = scheduler.schedule(first, Rating.GOOD, nextAt, desiredRetention = 0.95)
+        assertTrue(r85.intervalDays > r90.intervalDays)
+        assertTrue(r90.intervalDays > r95.intervalDays)
+
+        val recallAtDue = scheduler.currentRetrievability(first, nextAt)
+        assertEquals(0.90, recallAtDue, 0.02)
+
+        assertTrue(ReviewScheduler.isTroubleReview(scheduler.schedule(null, Rating.AGAIN, t0, ReviewType.KANJI, "鬱")))
+        assertTrue(ReviewScheduler.isTroubleReview(first.copy(lapses = 2)))
+        assertTrue(ReviewScheduler.isTroubleReview(first.copy(difficulty = 8.0)))
+    }
 }

@@ -50,9 +50,11 @@ import com.kanjiforge.app.ui.components.CollectionPickerButton
 import com.kanjiforge.app.ui.components.EmptyMessage
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.JapaneseSpeechButton
+import com.kanjiforge.app.ui.components.KanjiGlyphBadge
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalSnackbarHostState
 import com.kanjiforge.app.ui.components.MetaPill
+import com.kanjiforge.app.ui.components.PersonalNoteCard
 import com.kanjiforge.app.ui.components.SectionLabel
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
@@ -112,12 +114,19 @@ class WordDetailViewModel(
     fun clearCollectionError() {
         collectionError.value = null
     }
+
+    fun saveNote(text: String) {
+        viewModelScope.launch {
+            studyCatalog.saveNote(ReviewType.WORD, id.toString(), text)
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WordDetailScreen(
     viewModel: WordDetailViewModel,
+    onOpenKanji: (Int) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberKanjiHaptics()
@@ -287,6 +296,48 @@ fun WordDetailScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                }
+                if (current.containedKanji.isNotEmpty()) {
+                    item {
+                        ForgeCard {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                SectionLabel("Kanji in this word", badge = current.containedKanji.size.toString())
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    current.containedKanji.forEach { kanji ->
+                                        ForgeCard(
+                                            onClick = { onOpenKanji(kanji.code) },
+                                            shape = RoundedCornerShape(10.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                KanjiGlyphBadge(glyph = kanji.character, size = 34.dp)
+                                                if (kanji.meaning.isNotBlank()) {
+                                                    Text(
+                                                        kanji.meaning,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    PersonalNoteCard(
+                        note = current.note,
+                        placeholder = "Write a memory cue or usage note for this word…",
+                        onSaveNote = viewModel::saveNote,
+                    )
                 }
                 if (entry.notes.isNotBlank()) {
                     item {

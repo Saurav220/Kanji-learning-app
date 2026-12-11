@@ -28,7 +28,9 @@ class ReviewScheduler(
         now: Long,
         type: ReviewType = previous?.type ?: ReviewType.KANJI,
         id: String = previous?.id.orEmpty(),
+        desiredRetention: Double = this.desiredRetention,
     ): ReviewRecord {
+        require(desiredRetention in 0.70..0.99) { "Desired retention must be in 0.70..0.99." }
         val grade = rating.toGrade()
         val isFirstReview = previous == null || (previous.repetitions == 0 && previous.lapses == 0 && previous.stability == null)
 
@@ -77,7 +79,7 @@ class ReviewScheduler(
         val intervalDays = if (rating == Rating.AGAIN) {
             RELEARN_INTERVAL_DAYS
         } else {
-            nextIntervalDays(newStability)
+            nextIntervalDays(newStability, desiredRetention)
         }
 
         return ReviewRecord(
@@ -96,6 +98,33 @@ class ReviewScheduler(
     }
 
     /**
+     * Previews the resulting interval (in days) for every [Rating] without mutating state.
+     */
+    fun previewIntervals(
+        previous: ReviewRecord?,
+        now: Long,
+        desiredRetention: Double = this.desiredRetention,
+    ): Map<Rating, Double> = Rating.entries.associateWith { rating ->
+        schedule(
+            previous = previous,
+            rating = rating,
+            now = now,
+            type = previous?.type ?: ReviewType.KANJI,
+            id = previous?.id.orEmpty(),
+            desiredRetention = desiredRetention,
+        ).intervalDays
+    }
+
+    /**
+     * Current estimated probability of recall (0.0..1.0) for [record] at [now].
+     */
+    fun currentRetrievability(record: ReviewRecord, now: Long): Double {
+        val prevStability = (record.stability ?: max(record.intervalDays, MIN_STABILITY)).coerceAtLeast(MIN_STABILITY)
+        val elapsedDays = ((now - record.lastReviewedAt).coerceAtLeast(0L)).toDouble() / MILLIS_PER_DAY
+        return retrievability(elapsedDays, prevStability)
+    }
+
+    /**
      * Power-law forgetting curve: probability of recall after [elapsedDays] given [stability].
      * Satisfies R(S, S) = 0.90.
      */
@@ -108,7 +137,11 @@ class ReviewScheduler(
     /**
      * Next review interval (in days) at which retrievability reaches [desiredRetention].
      */
-    fun nextIntervalDays(stability: Double): Double {
+    fun nextIntervalDays(
+        stability: Double,
+        desiredRetention: Double = this.desiredRetention,
+    ): Double {
+        require(desiredRetention in 0.70..0.99) { "Desired retention must be in 0.70..0.99." }
         val raw = (stability / FACTOR) * (desiredRetention.pow(1.0 / DECAY) - 1.0)
         return raw.coerceIn(1.0, maximumIntervalDays)
     }
@@ -193,5 +226,11 @@ class ReviewScheduler(
             0.2315, 2.9898,
             0.51655, 0.6621,
         )
+
+        /** Identifies reviews with repeated lapses, high FSRS difficulty, or a recent miss. */
+        fun isTroubleReview(record: ReviewRecord): Boolean =
+            record.lapses >= 2 ||
+                (record.difficulty != null && record.difficulty >= 7.5) ||
+                record.lastRating == Rating.AGAIN
     }
 }

@@ -362,4 +362,99 @@ class StudySessionControllerTest {
         assertEquals(QuizPrompt.MEANING, wordActive.card.quiz?.prompt)
         assertEquals("repetition", wordActive.card.quiz?.correctAnswer)
     }
+
+    @Test
+    fun ratingPreviewsUndoNoteAndTroubleKanjiSpecWorkEndToEnd() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+
+        val d1 = makeDetail(0x65E5, "日", "day", "にち")
+        val d2 = makeDetail(0x6708, "月", "month", "げつ")
+        catalog.addKanji(d1)
+        catalog.addKanji(d2)
+        store.saveNote(ReviewType.KANJI, "日", "Remember the sun")
+        store._reviews.value = listOf(
+            ReviewRecord(
+                type = ReviewType.KANJI,
+                id = "日",
+                repetitions = 0,
+                intervalDays = 0.01,
+                dueAt = clock.millis() - 1000L,
+                lastReviewedAt = clock.millis() - 5000L,
+                firstReviewedAt = clock.millis() - 5000L,
+                lastRating = Rating.AGAIN,
+                stability = 0.4,
+                difficulty = 8.0,
+                lapses = 3,
+            ),
+            ReviewRecord(
+                type = ReviewType.KANJI,
+                id = "月",
+                repetitions = 2,
+                intervalDays = 10.0,
+                dueAt = clock.millis() + 500_000L,
+                lastReviewedAt = clock.millis() - 5000L,
+                firstReviewedAt = clock.millis() - 500_000L,
+                lastRating = Rating.GOOD,
+                stability = 10.0,
+                difficulty = 4.0,
+                lapses = 0,
+            ),
+        )
+
+        val controller = StudySessionController(
+            mode = SessionMode.CARDS,
+            spec = SessionSpec.TroubleKanji,
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            scope = this,
+        )
+        advanceUntilIdle()
+
+        val active1 = controller.state.value as StudySessionUiState.Active
+        assertEquals(1, active1.total)
+        assertEquals("日", active1.card.summary.character)
+        assertEquals("Remember the sun", active1.card.userNote)
+        assertEquals(4, active1.card.ratingPreviews.size)
+        assertFalse(active1.canUndo)
+
+        // Add second card to test undo before completion
+        val seqCatalog = FakeReferenceCatalog().apply {
+            addKanji(d1)
+            addKanji(d2)
+            sequenceDecks[StudySequenceFamily.JLPT to 5] = listOf(d1.summary, d2.summary)
+        }
+        val seqStore = FakeStudyStore(clock).apply {
+            saveNote(ReviewType.KANJI, "日", "Sun note")
+        }
+        val seqController = StudySessionController(
+            mode = SessionMode.CARDS,
+            spec = SessionSpec.SequenceSet(StudySequenceFamily.JLPT, 5, offset = 0, batchSize = 10),
+            catalog = seqCatalog,
+            store = seqStore,
+            clock = clock,
+            scope = this,
+        )
+        advanceUntilIdle()
+
+        seqController.reveal()
+        seqController.rate(Rating.GOOD)
+        advanceUntilIdle()
+
+        val second = seqController.state.value as StudySessionUiState.Active
+        assertEquals(1, second.index)
+        assertTrue(second.canUndo)
+        assertEquals(1, seqStore._reviews.value.size)
+
+        seqController.undoLastRating()
+        advanceUntilIdle()
+
+        val restored = seqController.state.value as StudySessionUiState.Active
+        assertEquals(0, restored.index)
+        assertTrue(restored.card.revealed)
+        assertFalse(restored.canUndo)
+        assertTrue("Undoing an unseen card must remove the newly created review", seqStore._reviews.value.isEmpty())
+    }
 }

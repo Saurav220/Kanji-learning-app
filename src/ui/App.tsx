@@ -12,8 +12,9 @@ import {
 } from '../data/reference';
 import {
   dueKanji, loadStudyState, persistStudyState, recordReview, todayNewKanji,
-  type Rating, type SessionRecord, type StudySet, type StudyState,
+  type Rating, type ReviewRecord, type SessionRecord, type StudySet, type StudyState,
 } from '../core/state';
+import { formatCompactInterval, previewIntervals } from '../core/fsrs';
 
 type Screen = 'home' | 'kanji' | 'words' | 'study' | 'sets' | 'kana' | 'radicals' | 'progress' | 'outlier' | 'preferences';
 type StudyMode = 'cards' | 'quiz' | 'writing';
@@ -277,14 +278,28 @@ export default function App() {
       if (imported.version !== 2 || !Array.isArray(imported.favorites) || !Array.isArray(imported.sets) || !imported.reviews) {
         throw new Error('This file is not a KanjiForge backup.');
       }
-      setAppState((current) => ({ ...current,
-        favorites: [...new Set([...current.favorites, ...(imported.favorites as string[])])],
-        favoriteWords: [...new Set([...current.favoriteWords, ...((imported.favoriteWords as number[]) ?? [])])],
-        preferences: { ...current.preferences, ...imported.preferences },
-        sets: [...current.sets, ...((imported.sets as StudySet[]) ?? []).filter((candidate) => !current.sets.some((item) => item.id === candidate.id))],
-        reviews: { ...current.reviews, ...(imported.reviews as StudyState['reviews']) },
-        sessions: [...current.sessions, ...((imported.sessions as SessionRecord[]) ?? [])].slice(0, 200),
-      }));
+      setAppState((current) => {
+        const mergedReviews: Record<string, ReviewRecord> = { ...current.reviews };
+        for (const [key, incoming] of Object.entries(imported.reviews as StudyState['reviews'])) {
+          const existing = mergedReviews[key];
+          if (!existing || incoming.lastReviewedAt >= existing.lastReviewedAt) {
+            mergedReviews[key] = incoming;
+          }
+        }
+        return {
+          ...current,
+          favorites: [...new Set([...current.favorites, ...(imported.favorites as string[])])],
+          favoriteWords: [...new Set([...current.favoriteWords, ...((imported.favoriteWords as number[]) ?? [])])],
+          preferences: { ...current.preferences, ...imported.preferences },
+          sets: [...current.sets, ...((imported.sets as StudySet[]) ?? []).filter((candidate) => !current.sets.some((item) => item.id === candidate.id))],
+          reviews: mergedReviews,
+          sessions: [...current.sessions, ...((imported.sessions as SessionRecord[]) ?? [])]
+            .filter((session, idx, arr) => arr.findIndex((s) => s.id === session.id) === idx)
+            .sort((a, b) => b.finishedAt - a.finishedAt)
+            .slice(0, 200),
+          notes: { ...(current.notes ?? {}), ...(imported.notes ?? {}) },
+        };
+      });
       setSessionMessage('Backup merged');
     } catch (error) { setSessionMessage((error as Error).message); }
   };
@@ -358,7 +373,7 @@ export default function App() {
           <div className="settings-inline"><label>Card prompt<select value={appState.preferences.cardDirection} onChange={(event) => setAppState((state) => ({ ...state, preferences: { ...state.preferences, cardDirection: event.target.value as StudyState['preferences']['cardDirection'] } }))}><option value="meaning">Meaning → kanji</option><option value="reading">Reading → kanji</option><option value="kanji">Kanji → meaning</option></select></label><button className="text-link" onClick={() => openScreen('preferences')}>More study settings <ArrowRight size={14} /></button></div>
         </>}
 
-        {screen === 'study' && currentCard && <StudySession mode={cardMode} item={currentCard} question={currentQuestion} index={queueIndex} total={cardMode === 'quiz' ? quizQuestions.length : queue.length} revealed={revealed} answer={quizAnswer} correctCount={sessionCorrect} cardDirection={appState.preferences.cardDirection} onReveal={() => setRevealed(true)} onRate={answerCard} onQuizAnswer={answerQuiz} onQuizContinue={continueQuiz} onExit={() => { setScreen('study'); setQueue([]); setQuizQuestions([]); }} onDraw={(path) => setDrawnPaths((paths) => [...paths, path])} drawnPaths={drawnPaths} writingHint={writingHint} setWritingHint={setWritingHint} onUndo={() => setDrawnPaths((paths) => paths.slice(0, -1))} onClear={() => setDrawnPaths([])} onWritingCheck={(rating) => answerCard(rating)} />}
+        {screen === 'study' && currentCard && <StudySession mode={cardMode} item={currentCard} question={currentQuestion} index={queueIndex} total={cardMode === 'quiz' ? quizQuestions.length : queue.length} revealed={revealed} answer={quizAnswer} correctCount={sessionCorrect} cardDirection={appState.preferences.cardDirection} ratingPreviews={previewIntervals(appState.reviews[`kanji:${currentCard.character}`], Date.now(), appState.preferences.desiredRetention)} onReveal={() => setRevealed(true)} onRate={answerCard} onQuizAnswer={answerQuiz} onQuizContinue={continueQuiz} onExit={() => { setScreen('study'); setQueue([]); setQuizQuestions([]); }} onDraw={(path) => setDrawnPaths((paths) => [...paths, path])} drawnPaths={drawnPaths} writingHint={writingHint} setWritingHint={setWritingHint} onUndo={() => setDrawnPaths((paths) => paths.slice(0, -1))} onClear={() => setDrawnPaths([])} onWritingCheck={(rating) => answerCard(rating)} />}
 
         {screen === 'sets' && <>
           <PageHeading eyebrow="YOUR LIBRARY" title={<>Keep your<br /><em>favorites close.</em></>} copy="Save characters and words, then arrange them into study collections." />
@@ -443,9 +458,9 @@ function StudyLaunch({ icon, title, copy, count, action, onClick, disabled = fal
   return <article className="study-launch"><span className="launch-icon">{icon}</span><span className="eyebrow">{count}</span><h2>{title}</h2><p>{copy}</p><button className="button secondary" onClick={onClick} disabled={disabled}>{action} <ArrowRight size={14} /></button></article>;
 }
 
-function StudySession({ mode, item, question, index, total, revealed, answer, correctCount, cardDirection, onReveal, onRate, onQuizAnswer, onQuizContinue, onExit, onDraw, drawnPaths, writingHint, setWritingHint, onUndo, onClear, onWritingCheck }: {
+function StudySession({ mode, item, question, index, total, revealed, answer, correctCount, cardDirection, ratingPreviews, onReveal, onRate, onQuizAnswer, onQuizContinue, onExit, onDraw, drawnPaths, writingHint, setWritingHint, onUndo, onClear, onWritingCheck }: {
   mode: StudyMode; item: RuntimeKanji; question?: QuizQuestion; index: number; total: number; revealed: boolean;
-  answer: string | null; correctCount: number; cardDirection: StudyState['preferences']['cardDirection']; onReveal: () => void; onRate: (rating: Rating) => void;
+  answer: string | null; correctCount: number; cardDirection: StudyState['preferences']['cardDirection']; ratingPreviews: Record<Rating, number>; onReveal: () => void; onRate: (rating: Rating) => void;
   onQuizAnswer: (answer: string) => void; onQuizContinue: () => void; onExit: () => void;
   onDraw: (path: string) => void; drawnPaths: string[]; writingHint: boolean; setWritingHint: (value: boolean) => void;
   onUndo: () => void; onClear: () => void; onWritingCheck: (rating: Rating) => void;
@@ -472,7 +487,7 @@ function StudySession({ mode, item, question, index, total, revealed, answer, co
   return <section className="session-view">
     <div className="session-top"><button className="back-link" onClick={onExit}><ArrowLeft size={15} /> Leave session</button><span>{mode === 'cards' ? 'FLASHCARDS' : mode === 'quiz' ? 'MULTIPLE CHOICE' : 'PRACTICE STROKES'}</span><span>{index + 1} / {total}</span></div><div className="session-progress"><span style={{ width: `${progress}%` }} /></div>
     <div className="session-title"><div className="eyebrow">A MOMENT OF PRACTICE <span className="eyebrow-line" /></div><h1>{mode === 'writing' ? <>Practice the strokes.<br /><em>Draw from memory.</em></> : mode === 'quiz' ? <>Trust what you<br /><em>have learned.</em></> : <>Meet the character.<br /><em>Recall what you know.</em></>}</h1></div>
-    {mode === 'cards' && <div className="study-card"><div className="study-meta"><span>RECOGNITION · {String(index + 1).padStart(2, '0')}</span><button onClick={onExit} aria-label="Close study"><X size={18} /></button></div><div className="study-prompt"><span className="prompt-label">{cardDirection === 'meaning' ? 'MEANING' : cardDirection === 'reading' ? 'READING' : 'CHARACTER'}</span><strong>{cardDirection === 'meaning' ? item.meaning || item.translation || item.character : cardDirection === 'reading' ? [...item.on, ...item.kun][0] || item.meaning || item.character : item.character}</strong>{revealed && <><span className="answer-char">{item.character}</span><span className="answer-reading">{item.meaning}　·　{item.on.join(' · ')}　/　{item.kun.join(' · ')}</span>{item.strokePaths.length > 0 && pathsToSvg(item.strokePaths, 'answer-strokes')}</>}</div>{!revealed ? <button className="detail-cta reveal-button" onClick={onReveal}>Reveal answer <ChevronRight size={17} /></button> : <div className="rating-row"><span>How well did you recall it?</span><div>{(['again', 'hard', 'good', 'easy'] as Rating[]).map((rating) => <button key={rating} onClick={() => onRate(rating)}>{rating === 'again' ? 'Again' : rating === 'hard' ? 'Hard' : rating === 'good' ? 'Got it' : 'Easy'}</button>)}</div></div>}</div>}
+    {mode === 'cards' && <div className="study-card"><div className="study-meta"><span>RECOGNITION · {String(index + 1).padStart(2, '0')}</span><button onClick={onExit} aria-label="Close study"><X size={18} /></button></div><div className="study-prompt"><span className="prompt-label">{cardDirection === 'meaning' ? 'MEANING' : cardDirection === 'reading' ? 'READING' : 'CHARACTER'}</span><strong>{cardDirection === 'meaning' ? item.meaning || item.translation || item.character : cardDirection === 'reading' ? [...item.on, ...item.kun][0] || item.meaning || item.character : item.character}</strong>{revealed && <><span className="answer-char">{item.character}</span><span className="answer-reading">{item.meaning}　·　{item.on.join(' · ')}　/　{item.kun.join(' · ')}</span>{item.strokePaths.length > 0 && pathsToSvg(item.strokePaths, 'answer-strokes')}</>}</div>{!revealed ? <button className="detail-cta reveal-button" onClick={onReveal}>Reveal answer <ChevronRight size={17} /></button> : <div className="rating-row"><span>How well did you recall it?</span><div>{(['again', 'hard', 'good', 'easy'] as Rating[]).map((rating) => <button key={rating} onClick={() => onRate(rating)}>{rating === 'again' ? 'Again' : rating === 'hard' ? 'Hard' : rating === 'good' ? 'Got it' : 'Easy'} <small>({formatCompactInterval(ratingPreviews[rating])})</small></button>)}</div></div>}</div>}
     {mode === 'quiz' && question && <div className="quiz-card"><div className="quiz-prompt"><span className="prompt-label">{question.type === 'meaning' ? 'CHOOSE THE MEANING' : 'CHOOSE A READING'}</span><strong>{question.prompt}</strong></div><div className="quiz-options">{question.options.map((option) => <button key={option} className={answer === option ? option === question.correct ? 'correct' : 'incorrect' : ''} onClick={() => onQuizAnswer(option)} disabled={!!answer}><span>{option}</span>{answer === option && (option === question.correct ? <Check size={16} /> : <X size={16} />)}</button>)}</div>{answer && <div className="quiz-feedback"><span>{answer === question.correct ? 'Correct' : `The answer is ${question.correct}`}</span><button className="button primary" onClick={onQuizContinue}>Continue <ChevronRight size={14} /></button></div>}<div className="quiz-score">{correctCount} correct so far</div></div>}
     {mode === 'writing' && <div className="writing-card"><div className="writing-workspace"><div className="writing-head"><span className="prompt-label">DRAW EACH STROKE</span><span>{item.strokeCount ?? '—'} strokes</span></div><p className="writing-clue">{item.meaning || item.translation || 'Character'} · {item.on.slice(0, 2).join(' / ')}</p><div className="writing-canvas-wrap"><svg className="writing-canvas" viewBox="0 0 100 100" onPointerDown={beginDraw} onPointerMove={moveDraw} onPointerUp={endDraw} onPointerCancel={endDraw} aria-label="Drawing canvas"><path className="writing-grid" d="M50 2v96M2 50h96M16 16l68 68m0-68L16 84" />{writingHint && item.strokePaths.map((path, index) => <path className="writing-hint" d={path} key={`${index}-${path.length}`} />)}{drawnPaths.map((path, index) => <path className="drawing-line" d={path} key={`done-${index}`} />)}{livePath && <path className="drawing-line" d={livePath} />}</svg><span className="canvas-caption">Draw with mouse, touch, or pen</span></div><div className="writing-tools"><button onClick={onUndo} disabled={!drawnPaths.length}><RotateCcw size={14} /> Undo</button><button onClick={onClear} disabled={!drawnPaths.length}>Clear</button><button onClick={() => setWritingHint(!writingHint)} disabled={!item.strokePaths.length}><Eye size={14} /> {writingHint ? 'Hide stroke guide' : 'Show stroke guide'}</button>{!item.strokePaths.length && <span className="muted-inline">Stroke guide unavailable for this character</span>}</div></div><div className="writing-assessment"><span className="prompt-label">SELF-CHECK</span><h2>How did it feel?</h2><p>Compare your drawing with the sourced stroke paths. Your response sets the next review time.</p><div className="writing-reference">{pathsToSvg(item.strokePaths, 'writing-reference') ?? <span>Stroke guide unavailable</span>}<span>STROKE REFERENCE</span></div><div className="writing-ratings"><button onClick={() => onWritingCheck('again')}>Try again</button><button onClick={() => onWritingCheck('good')}>Got it</button></div></div></div>}
   </section>;

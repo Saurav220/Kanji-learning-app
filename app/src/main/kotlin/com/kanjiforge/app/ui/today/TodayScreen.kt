@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Gesture
@@ -84,6 +85,8 @@ fun TodayScreen(
     onKana: () -> Unit,
     onBeginnerKanji: () -> Unit,
     onProgress: () -> Unit,
+    onReviewDueWords: () -> Unit = {},
+    onWordDecks: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -101,6 +104,8 @@ fun TodayScreen(
                 onKana = onKana,
                 onBeginnerKanji = onBeginnerKanji,
                 onProgress = onProgress,
+                onReviewDueWords = onReviewDueWords,
+                onWordDecks = onWordDecks,
             )
         }
     }
@@ -114,6 +119,8 @@ private fun TodayReadyContent(
     onKana: () -> Unit,
     onBeginnerKanji: () -> Unit,
     onProgress: () -> Unit,
+    onReviewDueWords: () -> Unit,
+    onWordDecks: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 720.dp
@@ -133,8 +140,14 @@ private fun TodayReadyContent(
                     if (state.showBeginnerPrompt) {
                         BeginnerPromptCard(onKana = onKana, onBeginnerKanji = onBeginnerKanji)
                     }
-                    GuidedStudyHeroCard(state = state, onStart = onStart, onStudy = onStudy, onProgress = onProgress)
-                    PracticeSectionCard(onStart = onStart)
+                    GuidedStudyHeroCard(
+                        state = state,
+                        onStart = onStart,
+                        onStudy = onStudy,
+                        onProgress = onProgress,
+                        onReviewDueWords = onReviewDueWords,
+                    )
+                    PracticeSectionCard(onStart = onStart, onWordDecks = onWordDecks)
                 }
                 Column(
                     modifier = Modifier.weight(0.85f),
@@ -155,7 +168,13 @@ private fun TodayReadyContent(
                     item { BeginnerPromptCard(onKana = onKana, onBeginnerKanji = onBeginnerKanji) }
                 }
                 item {
-                    GuidedStudyHeroCard(state = state, onStart = onStart, onStudy = onStudy, onProgress = onProgress)
+                    GuidedStudyHeroCard(
+                        state = state,
+                        onStart = onStart,
+                        onStudy = onStudy,
+                        onProgress = onProgress,
+                        onReviewDueWords = onReviewDueWords,
+                    )
                 }
                 item {
                     ReviewIntervalsCard(intervals = state.intervals, totalKanji = state.totalReviewedKanji)
@@ -164,7 +183,7 @@ private fun TodayReadyContent(
                     WeeklyActivityCard(activity = state.weekActivity)
                 }
                 item {
-                    PracticeSectionCard(onStart = onStart)
+                    PracticeSectionCard(onStart = onStart, onWordDecks = onWordDecks)
                 }
                 item {
                     SummaryFooterText(state)
@@ -227,6 +246,7 @@ private fun GuidedStudyHeroCard(
     onStart: (SessionMode) -> Unit,
     onStudy: () -> Unit,
     onProgress: () -> Unit,
+    onReviewDueWords: () -> Unit,
 ) {
     val haptics = rememberKanjiHaptics()
     val newToday = state.newKanjiToday.coerceAtMost(state.dailyNew)
@@ -240,8 +260,13 @@ private fun GuidedStudyHeroCard(
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.SemiBold,
                 )
+                val summaryLine = if (state.dueWords > 0) {
+                    "${state.dueKanji} kanji due · ${state.dueWords} words due · ${state.remainingNew} new kanji"
+                } else {
+                    "${state.dueKanji} due · ${state.remainingNew} new kanji available"
+                }
                 Text(
-                    "${state.dueKanji} due · ${state.remainingNew} new kanji available",
+                    summaryLine,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -296,6 +321,24 @@ private fun GuidedStudyHeroCard(
                         Icon(Icons.Outlined.Insights, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Progress")
+                    }
+                }
+
+                if (state.dueWords > 0) {
+                    OutlinedButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            onReviewDueWords()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            "Review due words (${state.dueWords})",
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
 
@@ -453,7 +496,10 @@ private fun WeeklyActivityCard(activity: List<DayActivity>) {
 }
 
 @Composable
-private fun PracticeSectionCard(onStart: (SessionMode) -> Unit) {
+private fun PracticeSectionCard(
+    onStart: (SessionMode) -> Unit,
+    onWordDecks: () -> Unit,
+) {
     val themeColors = KanjiForgeTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionLabel(title = "Practice")
@@ -487,6 +533,17 @@ private fun PracticeSectionCard(onStart: (SessionMode) -> Unit) {
                     icon = Icons.Outlined.Gesture,
                     accent = themeColors.modeWritingAccent,
                 ) { onStart(SessionMode.WRITING) }
+                HorizontalDivider(
+                    thickness = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                PracticeListRow(
+                    title = "Word decks & review",
+                    detail = "JLPT N5–N1 vocabulary flashcards and quizzes",
+                    icon = Icons.AutoMirrored.Outlined.MenuBook,
+                    accent = MaterialTheme.colorScheme.secondary,
+                ) { onWordDecks() }
             }
         }
     }

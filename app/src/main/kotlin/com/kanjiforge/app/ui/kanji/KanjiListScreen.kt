@@ -83,8 +83,9 @@ class KanjiListViewModel(
     initialGrade: Int?,
     studyCatalog: StudyCatalog,
     private val reference: ReferenceCatalog,
+    initialRadical: Int? = null,
 ) : PagedSearchViewModel<KanjiFilter, KanjiSummary>(
-    initialFilter = KanjiFilter(grade = initialGrade),
+    initialFilter = KanjiFilter(grade = initialGrade, radical = initialRadical),
     pageSize = 60,
     fetchPage = { query, filter, offset, limit ->
         studyCatalog.searchKanjiPage(query, filter, offset, limit)

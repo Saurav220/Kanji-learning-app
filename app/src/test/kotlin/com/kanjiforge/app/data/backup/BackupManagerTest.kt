@@ -10,6 +10,7 @@ import com.kanjiforge.app.domain.ReviewType
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionRecord
 import com.kanjiforge.app.domain.StudyPreferences
+import com.kanjiforge.app.domain.ThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -32,6 +33,8 @@ class BackupManagerTest {
         sourceStore.createSet("JLPT Core", listOf("日"), listOf(42L))
         sourceStore.recordReview(ReviewType.KANJI, "日", Rating.GOOD)
         sourceStore.finishSession(SessionRecord("s1", SessionMode.CARDS, 100L, 200L, 5, 4))
+        sourceStore.saveNote(ReviewType.KANJI, "日", "Sun mnemonic")
+        sourceStore.saveNote(ReviewType.WORD, "42", "Word cue")
         sourceStore.updatePreferences {
             StudyPreferences(
                 dailyNew = 20,
@@ -40,6 +43,12 @@ class BackupManagerTest {
                 repeatWrongAnswers = true,
                 autoPlayAudio = true,
                 amoledDark = true,
+                themeMode = ThemeMode.LIGHT,
+                desiredRetention = 0.95,
+                reminderEnabled = true,
+                reminderHour = 18,
+                reminderMinute = 30,
+                guidedStrokeCheck = false,
             )
         }
 
@@ -55,10 +64,18 @@ class BackupManagerTest {
         assertEquals(listOf("42"), targetStore._favorites.first().filter { it.type == ReviewType.WORD }.map { it.id })
         assertEquals(1, targetStore.sets.first().size)
         assertEquals(1, targetStore._reviews.first().size)
+        assertEquals("Sun mnemonic", targetStore.observeNote(ReviewType.KANJI, "日").first())
+        assertEquals("Word cue", targetStore.observeNote(ReviewType.WORD, "42").first())
         assertEquals(20, targetStore._preferences.first().dailyNew)
         assertEquals(QuizPrompt.WORD, targetStore._preferences.first().quizPrompt)
         assertTrue(targetStore._preferences.first().autoPlayAudio)
-        assertTrue(targetStore._preferences.first().amoledDark)
+        assertEquals(ThemeMode.LIGHT, targetStore._preferences.first().themeMode)
+        assertFalse(targetStore._preferences.first().amoledDark)
+        assertEquals(0.95, targetStore._preferences.first().desiredRetention, 1e-6)
+        assertTrue(targetStore._preferences.first().reminderEnabled)
+        assertEquals(18, targetStore._preferences.first().reminderHour)
+        assertEquals(30, targetStore._preferences.first().reminderMinute)
+        assertFalse(targetStore._preferences.first().guidedStrokeCheck)
     }
 
     @Test

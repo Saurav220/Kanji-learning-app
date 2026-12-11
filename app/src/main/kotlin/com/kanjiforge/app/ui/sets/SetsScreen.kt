@@ -70,6 +70,7 @@ import com.kanjiforge.app.ui.components.ScreenHeading
 import com.kanjiforge.app.ui.components.SectionLabel
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.study.StudyModePickerDialog
+import com.kanjiforge.app.ui.words.WordStudyMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -299,6 +300,7 @@ fun CollectionDetailScreen(
     viewModel: CollectionDetailViewModel,
     defaultQuizFocus: QuizPrompt,
     onStartStudy: (SessionMode, QuizPrompt?, String) -> Unit,
+    onStartWordStudy: (WordStudyMode, String) -> Unit,
     onOpenKanji: (Int) -> Unit,
     onOpenWord: (Long) -> Unit,
     onDeleted: () -> Unit,
@@ -309,6 +311,7 @@ fun CollectionDetailScreen(
     val haptics = rememberKanjiHaptics()
     var confirmDelete by remember { mutableStateOf(false) }
     var showModePicker by remember { mutableStateOf(false) }
+    var showWordModePicker by remember { mutableStateOf(false) }
     var selectedMode by remember { mutableStateOf(SessionMode.CARDS) }
     var selectedQuizFocus by remember { mutableStateOf(defaultQuizFocus) }
 
@@ -363,7 +366,17 @@ fun CollectionDetailScreen(
                                     },
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                ) { Text("Study characters") }
+                                ) { Text("Study kanji") }
+                                if (current.members.any { it.type == ReviewType.WORD }) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptics(KanjiHaptic.TAP)
+                                            showWordModePicker = true
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    ) { Text("Study words") }
+                                }
                                 OutlinedButton(
                                     onClick = {
                                         haptics(KanjiHaptic.TAP)
@@ -454,6 +467,34 @@ fun CollectionDetailScreen(
                         onStartStudy(selectedMode, focus, current.set.id)
                     },
                     onDismiss = { showModePicker = false },
+                )
+            }
+
+            if (showWordModePicker) {
+                AlertDialog(
+                    onDismissRequest = { showWordModePicker = false },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    title = { Text("Study collection words") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WordStudyMode.entries.forEach { mode ->
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        showWordModePicker = false
+                                        onStartWordStudy(mode, current.set.id)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) {
+                                    Text(mode.displayLabel())
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showWordModePicker = false }) { Text("Cancel") }
+                    },
                 )
             }
         }

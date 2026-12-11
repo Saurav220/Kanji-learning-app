@@ -21,11 +21,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -61,11 +66,16 @@ class WordSetsViewModel(
 @Composable
 fun WordSetsScreen(
     viewModel: WordSetsViewModel,
-    onQuizNextTen: (level: Int) -> Unit,
-    onStartSet: (level: Int, offset: Int, batchSize: Int) -> Unit,
+    onQuizNextTen: (level: Int, mode: WordStudyMode) -> Unit,
+    onStartSet: (level: Int, offset: Int, batchSize: Int, mode: WordStudyMode) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberKanjiHaptics()
+    var selectedMode by remember { mutableStateOf(WordStudyMode.QUIZ_MEANING) }
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    )
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = if (maxWidth >= 700.dp) 2 else 1
@@ -112,18 +122,40 @@ fun WordSetsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    WordStudyMode.entries.forEach { mode ->
+                                        FilterChip(
+                                            selected = selectedMode == mode,
+                                            onClick = {
+                                                haptics(KanjiHaptic.TICK)
+                                                selectedMode = mode
+                                            },
+                                            colors = chipColors,
+                                            label = { Text(mode.displayLabel()) },
+                                        )
+                                    }
+                                }
                                 Button(
                                     enabled = current.totalWords > 0,
                                     onClick = {
                                         haptics(KanjiHaptic.TAP)
-                                        onQuizNextTen(current.level)
+                                        onQuizNextTen(current.level, selectedMode)
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 ) {
                                     Icon(Icons.Outlined.Quiz, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Quiz next 10 words")
+                                    Text(
+                                        if (selectedMode == WordStudyMode.FLASHCARDS) {
+                                            "Study next 10 words"
+                                        } else {
+                                            "Quiz next 10 words"
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -147,7 +179,7 @@ fun WordSetsScreen(
                                     WordDeckSetRow(
                                         setSummary = setSummary,
                                         modifier = Modifier.weight(1f),
-                                        onQuiz = { onStartSet(current.level, setSummary.offset, setSummary.batchSize) },
+                                        onQuiz = { onStartSet(current.level, setSummary.offset, setSummary.batchSize, selectedMode) },
                                     )
                                 }
                                 if (row.size < columns) {

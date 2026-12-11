@@ -74,3 +74,21 @@ fun formatFuriganaPlain(raw: String): String {
     if (segments.isEmpty()) return raw.replace("\u3000", "")
     return segments.joinToString(separator = "") { it.base }
 }
+
+/**
+ * Extracts distinct CJK kanji characters from [text] in appearance order.
+ */
+fun extractKanjiCharacters(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val seen = LinkedHashSet<String>()
+    var index = 0
+    while (index < text.length) {
+        val cp = text.codePointAt(index)
+        val count = Character.charCount(cp)
+        if (cp in 0x4E00..0x9FFF || cp in 0x3400..0x4DBF) {
+            seen.add(text.substring(index, index + count))
+        }
+        index += count
+    }
+    return seen.toList()
+}
