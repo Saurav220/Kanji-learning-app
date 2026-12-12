@@ -1,24 +1,5 @@
 package com.kanjiforge.app.ui.navigation
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.Bookmarks
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material.icons.outlined.TravelExplore
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.ui.graphics.vector.ImageVector
 import com.kanjiforge.app.data.reference.model.StudySequenceFamily
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.SessionMode
@@ -158,8 +139,14 @@ data class StudySessionRoute(
     val scriptName: String = "HIRAGANA",
     val modeName: String = "QUIZ",
     val includeDakuten: Boolean = false,
+    val selectedChars: String = "",
+    val batchSize: Int = 71,
 )
 @Serializable data object RadicalsLibraryRoute
+@Serializable data class RadicalPracticeRoute(
+    val modeName: String = "QUIZ",
+    val selectedCodes: String = "",
+)
 @Serializable data object OutlierLibraryRoute
 @Serializable data class TextAnalyzerRoute(val initialText: String = "")
 @Serializable data object SentenceReaderRoute
@@ -199,6 +186,7 @@ enum class AppRouteKey {
     KANA_LIBRARY,
     KANA_PRACTICE,
     RADICALS_LIBRARY,
+    RADICAL_PRACTICE,
     OUTLIER_LIBRARY,
     TEXT_ANALYZER,
     SENTENCE_READER,
@@ -213,90 +201,33 @@ data class TopBarConfig(
     val isTopLevel: Boolean,
     val showSettings: Boolean,
     val showSearchFab: Boolean,
-    val showBottomNav: Boolean = isTopLevel,
-)
-
-enum class DrawerSection(val title: String) {
-    STUDY("STUDY"),
-    REFERENCE("LIBRARIES & SETS"),
-    APP("APP"),
-}
-
-data class PrimaryTabDestination(
-    val key: AppRouteKey,
-    val label: String,
-    val icon: ImageVector,
-    val selectedIcon: ImageVector,
-    val route: Any,
-)
-
-data class DrawerDestination(
-    val key: AppRouteKey,
-    val label: String,
-    val icon: ImageVector,
-    val route: Any,
-    val section: DrawerSection,
-)
-
-val primaryTabDestinations: List<PrimaryTabDestination> = listOf(
-    PrimaryTabDestination(AppRouteKey.TODAY, "Today", Icons.Outlined.Home, Icons.Filled.Home, TodayRoute),
-    PrimaryTabDestination(AppRouteKey.STUDY_SEQUENCES, "Study", Icons.Outlined.School, Icons.Filled.School, StudySequencesRoute),
-    PrimaryTabDestination(AppRouteKey.KANJI_LIST, "Kanji", Icons.Outlined.GridView, Icons.Filled.GridView, KanjiListRoute()),
-    PrimaryTabDestination(AppRouteKey.WORD_LIST, "Words", Icons.AutoMirrored.Outlined.MenuBook, Icons.AutoMirrored.Filled.MenuBook, WordListRoute),
-)
-
-val drawerDestinations: List<DrawerDestination> = listOf(
-    DrawerDestination(AppRouteKey.TODAY, "Today", Icons.Outlined.Home, TodayRoute, DrawerSection.STUDY),
-    DrawerDestination(AppRouteKey.STUDY_SEQUENCES, "Study", Icons.Outlined.School, StudySequencesRoute, DrawerSection.STUDY),
-    DrawerDestination(AppRouteKey.KANJI_LIST, "Kanji", Icons.Outlined.GridView, KanjiListRoute(), DrawerSection.STUDY),
-    DrawerDestination(AppRouteKey.WORD_LIST, "Words", Icons.AutoMirrored.Outlined.MenuBook, WordListRoute, DrawerSection.STUDY),
-    DrawerDestination(AppRouteKey.SENTENCE_READER, "Sentence reader", Icons.Outlined.AutoStories, SentenceReaderRoute, DrawerSection.STUDY),
-    DrawerDestination(AppRouteKey.COLLECTIONS, "Saved sets", Icons.Outlined.Bookmarks, CollectionsRoute, DrawerSection.REFERENCE),
-    DrawerDestination(AppRouteKey.TEXT_ANALYZER, "Text analyzer", Icons.AutoMirrored.Outlined.Article, TextAnalyzerRoute(), DrawerSection.REFERENCE),
-    DrawerDestination(AppRouteKey.KANA_LIBRARY, "Kana charts", Icons.Outlined.TextFields, KanaLibraryRoute, DrawerSection.REFERENCE),
-    DrawerDestination(AppRouteKey.RADICALS_LIBRARY, "Radicals", Icons.Outlined.Tune, RadicalsLibraryRoute, DrawerSection.REFERENCE),
-    DrawerDestination(AppRouteKey.OUTLIER_LIBRARY, "Outlier reference", Icons.Outlined.TravelExplore, OutlierLibraryRoute, DrawerSection.REFERENCE),
-    DrawerDestination(AppRouteKey.KANJI_WALL, "Kanji wall", Icons.Outlined.Apps, KanjiWallRoute, DrawerSection.APP),
-    DrawerDestination(AppRouteKey.PROGRESS, "Progress", Icons.Outlined.Insights, ProgressRoute, DrawerSection.APP),
-    DrawerDestination(AppRouteKey.SETTINGS, "Settings", Icons.Outlined.Settings, SettingsRoute, DrawerSection.APP),
 )
 
 fun resolveChrome(routeKey: AppRouteKey): TopBarConfig = when (routeKey) {
-    AppRouteKey.TODAY -> TopBarConfig("KanjiForge", isTopLevel = true, showSettings = true, showSearchFab = true, showBottomNav = true)
-    AppRouteKey.KANJI_LIST -> TopBarConfig("Kanji", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.KANJI_DETAIL -> TopBarConfig("Character", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.WORD_LIST -> TopBarConfig("Words", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.WORD_DETAIL -> TopBarConfig("Dictionary entry", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.WORD_SETS -> TopBarConfig("Word sets", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.WORD_QUIZ -> TopBarConfig("Word quiz", isTopLevel = false, showSettings = false, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.STUDY_SEQUENCES -> TopBarConfig("Study", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.STUDY_LEVELS -> TopBarConfig("Choose level", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.STUDY_SETS -> TopBarConfig("Study sets", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.STUDY_SESSION -> TopBarConfig("Study session", isTopLevel = false, showSettings = false, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.COLLECTIONS -> TopBarConfig("Saved sets", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.COLLECTION_DETAIL -> TopBarConfig("Collection", isTopLevel = false, showSettings = true, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.KANA_LIBRARY -> TopBarConfig("Kana charts", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.KANA_PRACTICE -> TopBarConfig("Kana practice", isTopLevel = false, showSettings = false, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.RADICALS_LIBRARY -> TopBarConfig("Radicals", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.OUTLIER_LIBRARY -> TopBarConfig("Outlier reference", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.TEXT_ANALYZER -> TopBarConfig("Text analyzer", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.SENTENCE_READER -> TopBarConfig("Sentence reader", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.KANJI_WALL -> TopBarConfig("Kanji wall", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.AUDIO_COMMUTE -> TopBarConfig("Audio commute", isTopLevel = false, showSettings = false, showSearchFab = false, showBottomNav = false)
-    AppRouteKey.PROGRESS -> TopBarConfig("Progress", isTopLevel = true, showSettings = true, showSearchFab = false, showBottomNav = true)
-    AppRouteKey.SETTINGS -> TopBarConfig("Settings", isTopLevel = true, showSettings = false, showSearchFab = false, showBottomNav = true)
-}
-
-fun primaryTabSelectionFor(routeKey: AppRouteKey): AppRouteKey? = when (routeKey) {
-    AppRouteKey.TODAY -> AppRouteKey.TODAY
-    AppRouteKey.STUDY_SEQUENCES,
-    AppRouteKey.STUDY_LEVELS,
-    AppRouteKey.STUDY_SETS,
-    AppRouteKey.STUDY_SESSION,
-    -> AppRouteKey.STUDY_SEQUENCES
-    AppRouteKey.KANJI_LIST, AppRouteKey.KANJI_DETAIL -> AppRouteKey.KANJI_LIST
-    AppRouteKey.WORD_LIST, AppRouteKey.WORD_DETAIL, AppRouteKey.WORD_SETS, AppRouteKey.WORD_QUIZ -> AppRouteKey.WORD_LIST
-    else -> null
+    AppRouteKey.TODAY -> TopBarConfig("KanjiForge", isTopLevel = true, showSettings = true, showSearchFab = true)
+    AppRouteKey.KANJI_LIST -> TopBarConfig("Kanji", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.KANJI_DETAIL -> TopBarConfig("Character", isTopLevel = false, showSettings = true, showSearchFab = false)
+    AppRouteKey.WORD_LIST -> TopBarConfig("Words", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.WORD_DETAIL -> TopBarConfig("Dictionary entry", isTopLevel = false, showSettings = true, showSearchFab = false)
+    AppRouteKey.WORD_SETS -> TopBarConfig("Word sets", isTopLevel = false, showSettings = true, showSearchFab = false)
+    AppRouteKey.WORD_QUIZ -> TopBarConfig("Word quiz", isTopLevel = false, showSettings = false, showSearchFab = false)
+    AppRouteKey.STUDY_SEQUENCES -> TopBarConfig("Study", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.STUDY_LEVELS -> TopBarConfig("Choose level", isTopLevel = false, showSettings = true, showSearchFab = false)
+    AppRouteKey.STUDY_SETS -> TopBarConfig("Study sets", isTopLevel = false, showSettings = true, showSearchFab = false)
+    AppRouteKey.STUDY_SESSION -> TopBarConfig("Study session", isTopLevel = false, showSettings = false, showSearchFab = false)
+    AppRouteKey.COLLECTIONS -> TopBarConfig("Saved sets", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.COLLECTION_DETAIL -> TopBarConfig("Collection", isTopLevel = false, showSettings = true, showSearchFab = false)
+    AppRouteKey.KANA_LIBRARY -> TopBarConfig("Kana charts", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.KANA_PRACTICE -> TopBarConfig("Kana practice", isTopLevel = false, showSettings = false, showSearchFab = false)
+    AppRouteKey.RADICALS_LIBRARY -> TopBarConfig("Radicals", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.RADICAL_PRACTICE -> TopBarConfig("Radical practice", isTopLevel = false, showSettings = false, showSearchFab = false)
+    AppRouteKey.OUTLIER_LIBRARY -> TopBarConfig("Outlier reference", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.TEXT_ANALYZER -> TopBarConfig("Text analyzer", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.SENTENCE_READER -> TopBarConfig("Sentence reader", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.KANJI_WALL -> TopBarConfig("Kanji wall", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.AUDIO_COMMUTE -> TopBarConfig("Audio commute", isTopLevel = false, showSettings = false, showSearchFab = false)
+    AppRouteKey.PROGRESS -> TopBarConfig("Progress", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.SETTINGS -> TopBarConfig("Settings", isTopLevel = false, showSettings = false, showSearchFab = false)
 }
 
 fun drawerSelectionFor(routeKey: AppRouteKey): AppRouteKey = when (routeKey) {
@@ -307,7 +238,7 @@ fun drawerSelectionFor(routeKey: AppRouteKey): AppRouteKey = when (routeKey) {
     AppRouteKey.PROGRESS -> AppRouteKey.PROGRESS
     AppRouteKey.COLLECTIONS, AppRouteKey.COLLECTION_DETAIL -> AppRouteKey.COLLECTIONS
     AppRouteKey.KANA_LIBRARY, AppRouteKey.KANA_PRACTICE -> AppRouteKey.KANA_LIBRARY
-    AppRouteKey.RADICALS_LIBRARY -> AppRouteKey.RADICALS_LIBRARY
+    AppRouteKey.RADICALS_LIBRARY, AppRouteKey.RADICAL_PRACTICE -> AppRouteKey.RADICALS_LIBRARY
     AppRouteKey.OUTLIER_LIBRARY -> AppRouteKey.OUTLIER_LIBRARY
     AppRouteKey.TEXT_ANALYZER -> AppRouteKey.TEXT_ANALYZER
     AppRouteKey.SENTENCE_READER -> AppRouteKey.SENTENCE_READER

@@ -128,4 +128,69 @@ class KanaPracticeControllerTest {
         assertEquals(1, complete.correctCount)
         assertEquals(SessionMode.WRITING, store._sessions.value.first().mode)
     }
+
+    @Test
+    fun kanaSelectedCharactersQuiz_usesSelectedSubsetAndFullDistractorPoolAndFlashcardsWork() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        catalog.kanaList = listOf(
+            kana("あ", "a"),
+            kana("い", "i"),
+            kana("う", "u"),
+            kana("え", "e"),
+            kana("お", "o"),
+            kana("ア", "a", katakana = true),
+            kana("ゐ", "wi", archaic = true),
+        )
+
+        val quizController = KanaPracticeController(
+            scriptFilter = KanaScriptFilter.HIRAGANA,
+            mode = KanaPracticeMode.QUIZ,
+            includeDakuten = false,
+            selectedCharacters = setOf("あ", "い"),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 11L,
+            scope = this,
+        )
+        advanceUntilIdle()
+
+        val firstQuiz = quizController.state.value as KanaPracticeUiState.Active
+        assertEquals(2, firstQuiz.total)
+        assertEquals(4, firstQuiz.card.options.size)
+
+        val cardController = KanaPracticeController(
+            scriptFilter = KanaScriptFilter.HIRAGANA,
+            mode = KanaPracticeMode.FLASHCARDS,
+            selectedCharacters = setOf("あ"),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 5L,
+            scope = this,
+        )
+        advanceUntilIdle()
+
+        val initialFlashcard = cardController.state.value as KanaPracticeUiState.Active
+        assertFalse(initialFlashcard.card.revealed)
+        assertEquals("ア", initialFlashcard.card.counterpart)
+
+        cardController.revealFlashcard()
+        val revealedCard = cardController.state.value as KanaPracticeUiState.Active
+        assertTrue(revealedCard.card.revealed)
+
+        cardController.completeFlashcard(confident = true)
+        advanceUntilIdle()
+        val cardDone = cardController.state.value as KanaPracticeUiState.Complete
+        assertEquals(1, cardDone.correctCount)
+        assertEquals(SessionMode.CARDS, store._sessions.value.first().mode)
+
+        // Chart builder excludes archaic by default and pairs hiragana + katakana
+        val rows = buildKanaChartRows(catalog.kanaList, KanaChartScript.HIRAGANA)
+        val flattened = rows.flatten().filterNotNull()
+        assertEquals(5, flattened.size)
+        assertEquals("ア", flattened.first { it.primary.character == "あ" }.secondary?.character)
+    }
 }

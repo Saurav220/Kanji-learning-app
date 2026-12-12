@@ -36,6 +36,11 @@ interface StudyStore {
     suspend fun moveSetItem(setId: String, type: ReviewType, itemId: String, direction: Int)
     suspend fun deleteSet(setId: String)
 
+    suspend fun clearSessions()
+    suspend fun clearNotes()
+    suspend fun resetAllProgress()
+    suspend fun resetPreferences()
+
     suspend fun updatePreferences(transform: (StudyPreferences) -> StudyPreferences)
     suspend fun exportSnapshot(): BackupPayload
     suspend fun mergeSnapshot(value: BackupPayload)

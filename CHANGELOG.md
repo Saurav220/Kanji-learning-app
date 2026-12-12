@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-12
+
+### Added
+- **Unified Search Filters & Multi-Select Deck Creation**: Added `WORDS | KANJI` search switcher, advanced word command syntax (`WordSearchQueryParser`), `WordTagFilterDialog` with live tag counts, and `Select all` + `CREATE DECK` in both Kanji and Word search backed by shared `CreateStudyDeckDialog`.
+- **Kana Chart & Stroke-Sorted Radicals Practice**: Added a 5-column paired Kana chart with multi-select and full/selected practice (`KanaChartModels`), plus stroke-sorted Radicals (`1 stroke`–`17 strokes`) with multi-select and `RadicalPracticeScreen`.
+- **Streak Map & Recent Activity Cards**: Added the 28-day Streak Map and Recent Activity cards to `TodayScreen` (`GuidedStudyMetrics`), including optional daily study-target streak gating.
+- **Comprehensive 8-Category Offline Settings**: Expanded `SettingsScreen` across *Study options*, *Display settings*, *Guided Study settings*, *Notifications*, *Audio*, *Backup and restore* (including TSV personal notes export/import and optional settings overwrite), *Troubleshooting* (selective resets & compatibility toggles), and *About*, wired end-to-end across theme colorblind mode, character font, orientation, quiz timer, auto-advance, simplified readings/meanings, drawing pad sizing/grids/left-handed actions, and reminder filters.
+
+### Changed
+- **Navigation Consolidation & Cleanup**: Removed bottom navigation bar & side rail (`AppRoutes`), removed the duplicate Drawer `Words` entry (unified into `Search`), removed dead route definitions and unused callbacks, and consolidated shared `SpeechBubbleTail` and `CreateStudyDeckDialog` components.
+- **Startup, Recomposition & Drawing Performance**: Deferred `TextToSpeech` initialization off `Application.onCreate()`, hoisted `LocalSpeechReady` to app root, added thread-safe read-only caches in `SqliteReferenceCatalog` plus fast `countRadicals()`, replaced root `BoxWithConstraints` with `Box`, isolated `TargetReachedObserver` and lazy `DrawerContentHost`, added `contentType` across lazy lists, cached filters on `KanjiWallScreen` and `SentenceReaderScreen`, switched `StrokeOrderPlayer` to `Path.rewind()`, and eliminated per-frame list allocations in `KanjiDrawingPad`.
+
 ## [1.2.0] - 2026-12-12
 
 ### Added

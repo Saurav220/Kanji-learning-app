@@ -9,7 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -37,6 +37,9 @@ import kotlin.math.hypot
 
 val LocalBrushStyle = staticCompositionLocalOf { true }
 
+private val DRAWING_PAD_SHAPE = RoundedCornerShape(18.dp)
+private val GRID_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+
 private data class TaperSegment(
     val start: Offset,
     val end: Offset,
@@ -62,7 +65,8 @@ fun KanjiDrawingPad(
     val latestOnPathsChange by rememberUpdatedState(onPathsChange)
     val latestOnDrawingChanged by rememberUpdatedState(onDrawingChanged)
 
-    val livePoints = remember { mutableStateListOf<Offset>() }
+    val livePointsBuffer = remember { ArrayList<Offset>(64) }
+    var liveStrokeVersion by remember { mutableIntStateOf(0) }
     val liveStrokePath = remember { Path() }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -90,13 +94,12 @@ fun KanjiDrawingPad(
     }
 
     val colors = KanjiForgeTheme.colors
-    val shape = RoundedCornerShape(18.dp)
-    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+    val gridLines = LocalDrawingPadGridLines.current
 
     val padModifier = modifier
-        .clip(shape)
+        .clip(DRAWING_PAD_SHAPE)
         .then(if (drawBackground) Modifier.background(MaterialTheme.colorScheme.surface) else Modifier)
-        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, DRAWING_PAD_SHAPE)
         .semantics { contentDescription = "Kanji writing canvas" }
         .onSizeChanged { canvasSize = it }
         .pointerInput(canvasSize) {
@@ -113,8 +116,9 @@ fun KanjiDrawingPad(
                 val down = awaitFirstDown(requireUnconsumed = false)
                 down.consume()
                 val pointerId = down.id
-                livePoints.clear()
-                livePoints.add(normalize(down.position))
+                livePointsBuffer.clear()
+                livePointsBuffer.add(normalize(down.position))
+                liveStrokeVersion += 1
                 latestOnDrawingChanged(true)
                 var completed = false
                 try {
@@ -132,18 +136,20 @@ fun KanjiDrawingPad(
                         }
                         if (change.positionChanged()) {
                             val next = normalize(change.position)
-                            val prev = livePoints.lastOrNull()
+                            val prev = if (livePointsBuffer.isEmpty()) null else livePointsBuffer[livePointsBuffer.lastIndex]
                             if (prev == null || hypot(next.x - prev.x, next.y - prev.y) >= 0.003f) {
-                                livePoints.add(next)
+                                livePointsBuffer.add(next)
+                                liveStrokeVersion += 1
                             }
                             change.consume()
                         }
                     }
-                    if (completed && livePoints.isNotEmpty()) {
-                        latestOnPathsChange(latestPaths + listOf(livePoints.toList()))
+                    if (completed && livePointsBuffer.isNotEmpty()) {
+                        latestOnPathsChange(latestPaths + listOf(livePointsBuffer.toList()))
                     }
                 } finally {
-                    livePoints.clear()
+                    livePointsBuffer.clear()
+                    liveStrokeVersion += 1
                     latestOnDrawingChanged(false)
                 }
             }
@@ -158,10 +164,20 @@ fun KanjiDrawingPad(
             val dotRadius = strokePx / 2f
 
             onDrawBehind {
-                drawLine(diagonalColor, Offset.Zero, Offset(size.width, size.height), gridWidth, pathEffect = dashEffect)
-                drawLine(diagonalColor, Offset(size.width, 0f), Offset(0f, size.height), gridWidth, pathEffect = dashEffect)
-                drawLine(colors.canvasGrid, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), gridWidth, pathEffect = dashEffect)
-                drawLine(colors.canvasGrid, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), gridWidth, pathEffect = dashEffect)
+                // Subscribe draw pass cleanly to live stroke increments without composition or list copies.
+                @Suppress("UNUSED_VARIABLE")
+                val version = liveStrokeVersion
+                if (gridLines > 0) {
+                    drawLine(diagonalColor, Offset.Zero, Offset(size.width, size.height), gridWidth, pathEffect = GRID_DASH_EFFECT)
+                    drawLine(diagonalColor, Offset(size.width, 0f), Offset(0f, size.height), gridWidth, pathEffect = GRID_DASH_EFFECT)
+                    for (div in 1 until gridLines) {
+                        val frac = div.toFloat() / gridLines.toFloat()
+                        val alpha = if (div * 2 == gridLines) 1f else 0.55f
+                        val c = colors.canvasGrid.copy(alpha = colors.canvasGrid.alpha * alpha)
+                        drawLine(c, Offset(size.width * frac, 0f), Offset(size.width * frac, size.height), gridWidth, pathEffect = GRID_DASH_EFFECT)
+                        drawLine(c, Offset(0f, size.height * frac), Offset(size.width, size.height * frac), gridWidth, pathEffect = GRID_DASH_EFFECT)
+                    }
+                }
 
                 for (i in cachedCompleted.indices) {
                     when (val stroke = cachedCompleted[i]) {
@@ -182,10 +198,9 @@ fun KanjiDrawingPad(
                     }
                 }
 
-                val pointsSnapshot = livePoints.toList()
-                val activeCount = pointsSnapshot.size
+                val activeCount = livePointsBuffer.size
                 if (activeCount == 1) {
-                    val pt = pointsSnapshot[0]
+                    val pt = livePointsBuffer[0]
                     drawCircle(
                         color = colors.drawingInk,
                         radius = dotRadius,
@@ -193,7 +208,7 @@ fun KanjiDrawingPad(
                     )
                 } else if (activeCount > 1) {
                     liveStrokePath.rewind()
-                    populateSmoothPath(liveStrokePath, pointsSnapshot, size.width, size.height)
+                    populateSmoothPath(liveStrokePath, livePointsBuffer, size.width, size.height)
                     drawPath(liveStrokePath, colors.drawingInk, style = strokeStyle)
                 }
             }

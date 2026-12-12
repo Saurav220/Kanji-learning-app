@@ -1,13 +1,12 @@
 package com.kanjiforge.app.ui.today
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,28 +16,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Gesture
-import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.PauseCircle
-import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,13 +47,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -84,15 +74,22 @@ import com.kanjiforge.app.R
 import com.kanjiforge.app.domain.GradedReadingLevelProgress
 import com.kanjiforge.app.domain.GuidedStudyMetrics
 import com.kanjiforge.app.domain.IntervalBucket
+import com.kanjiforge.app.domain.RecentActivityEntry
+import com.kanjiforge.app.domain.RecentActivityKind
 import com.kanjiforge.app.domain.SessionMode
+import com.kanjiforge.app.domain.StreakMapDay
+import com.kanjiforge.app.domain.StreakMapState
 import com.kanjiforge.app.domain.StudyCatalog
 import com.kanjiforge.app.domain.TodayDashboardState
 import com.kanjiforge.app.domain.UpcomingDaySlot
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.ForgeProgressBar
 import com.kanjiforge.app.ui.components.KanjiHaptic
-import com.kanjiforge.app.ui.components.ModeIconBadge
-import com.kanjiforge.app.ui.components.SectionLabel
+import com.kanjiforge.app.ui.components.SpeechBubbleTail
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlinx.coroutines.flow.SharingStarted
@@ -121,16 +118,14 @@ class TodayViewModel(private val studyCatalog: StudyCatalog) : ViewModel() {
 fun TodayScreen(
     viewModel: TodayViewModel,
     onStart: (SessionMode) -> Unit,
-    onStudy: () -> Unit,
     onKana: () -> Unit,
     onBeginnerKanji: () -> Unit,
     onProgress: () -> Unit,
     onReviewDueWords: () -> Unit = {},
-    onWordDecks: () -> Unit = {},
     onSentenceReader: () -> Unit = {},
-    onAudioCommute: () -> Unit = {},
     onKanjiWall: () -> Unit = {},
     onSettings: () -> Unit = {},
+    onOpenRecentActivity: (RecentActivityEntry) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -144,16 +139,14 @@ fun TodayScreen(
             TodayReadyContent(
                 state = current,
                 onStart = onStart,
-                onStudy = onStudy,
                 onKana = onKana,
                 onBeginnerKanji = onBeginnerKanji,
                 onProgress = onProgress,
                 onReviewDueWords = onReviewDueWords,
-                onWordDecks = onWordDecks,
                 onSentenceReader = onSentenceReader,
-                onAudioCommute = onAudioCommute,
                 onKanjiWall = onKanjiWall,
                 onSettings = onSettings,
+                onOpenRecentActivity = onOpenRecentActivity,
                 onUpdateDailyNew = viewModel::updateDailyNew,
                 onResumeVacation = viewModel::resumeFromVacation,
             )
@@ -165,16 +158,14 @@ fun TodayScreen(
 private fun TodayReadyContent(
     state: TodayDashboardState.Ready,
     onStart: (SessionMode) -> Unit,
-    onStudy: () -> Unit,
     onKana: () -> Unit,
     onBeginnerKanji: () -> Unit,
     onProgress: () -> Unit,
     onReviewDueWords: () -> Unit,
-    onWordDecks: () -> Unit,
     onSentenceReader: () -> Unit,
-    onAudioCommute: () -> Unit,
     onKanjiWall: () -> Unit,
     onSettings: () -> Unit,
+    onOpenRecentActivity: (RecentActivityEntry) -> Unit,
     onUpdateDailyNew: (Int) -> Unit,
     onResumeVacation: () -> Unit,
 ) {
@@ -190,121 +181,75 @@ private fun TodayReadyContent(
     val selectedGradedLevel = gradedLevels.firstOrNull { it.levelNumber == selectedLevelNumber }
         ?: gradedLevels.first()
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val isWide = maxWidth >= 720.dp
-        if (isWide) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1.15f),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    if (state.vacationMode) {
-                        VacationModeBanner(onResume = onResumeVacation)
-                    }
-                    if (showIntroCard) {
-                        NewToJapaneseCard(
-                            onKana = onKana,
-                            onBeginnerKanji = onBeginnerKanji,
-                            onDismiss = { showIntroCard = false },
-                        )
-                    }
-                    GuidedStudyCard(
-                        state = state,
-                        onOpenInfo = { showGuidedInfoDialog = true },
-                        onOpenMastery = onKanjiWall,
-                        onOpenQuickSettings = { showQuickSettingsDialog = true },
-                        onStartMain = { onStart(SessionMode.CARDS) },
-                        onQuickQuiz = { onStart(SessionMode.QUIZ) },
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(0.85f),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    GradedReadingSetsCard(
-                        selected = selectedGradedLevel,
-                        onSelectLevel = { showGradedLevelDialog = true },
-                        onStudy = onSentenceReader,
-                    )
-                    if (state.dueWords > 0) {
-                        DueWordsActionCard(
-                            dueWords = state.dueWords,
-                            onReviewDueWords = onReviewDueWords,
-                        )
-                    }
-                    PracticeSectionCard(
-                        onStart = onStart,
-                        onStudy = onStudy,
-                        onWordDecks = onWordDecks,
-                        onSentenceReader = onSentenceReader,
-                        onAudioCommute = onAudioCommute,
-                        onKanjiWall = onKanjiWall,
-                    )
-                    SummaryFooterText(state)
+    val cardModifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (state.vacationMode) {
+            item(key = "vacation-banner", contentType = "vacation-banner") {
+                Box(cardModifier) {
+                    VacationModeBanner(onResume = onResumeVacation)
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                if (state.vacationMode) {
-                    item(key = "vacation-banner") { VacationModeBanner(onResume = onResumeVacation) }
-                }
-                if (showIntroCard) {
-                    item(key = "intro-card") {
-                        NewToJapaneseCard(
-                            onKana = onKana,
-                            onBeginnerKanji = onBeginnerKanji,
-                            onDismiss = { showIntroCard = false },
-                        )
-                    }
-                }
-                item(key = "guided-study-card") {
-                    GuidedStudyCard(
-                        state = state,
-                        onOpenInfo = { showGuidedInfoDialog = true },
-                        onOpenMastery = onKanjiWall,
-                        onOpenQuickSettings = { showQuickSettingsDialog = true },
-                        onStartMain = { onStart(SessionMode.CARDS) },
-                        onQuickQuiz = { onStart(SessionMode.QUIZ) },
+        }
+        if (showIntroCard) {
+            item(key = "intro-card", contentType = "intro-card") {
+                Box(cardModifier) {
+                    NewToJapaneseCard(
+                        onKana = onKana,
+                        onBeginnerKanji = onBeginnerKanji,
+                        onDismiss = { showIntroCard = false },
                     )
                 }
-                item(key = "graded-reading-card") {
-                    GradedReadingSetsCard(
-                        selected = selectedGradedLevel,
-                        onSelectLevel = { showGradedLevelDialog = true },
-                        onStudy = onSentenceReader,
+            }
+        }
+        item(key = "streak-map-card", contentType = "streak-map-card") {
+            Box(cardModifier) {
+                StreakMapCard(streakMap = state.streakMap)
+            }
+        }
+        item(key = "guided-study-card", contentType = "guided-study-card") {
+            Box(cardModifier) {
+                GuidedStudyCard(
+                    state = state,
+                    onOpenInfo = { showGuidedInfoDialog = true },
+                    onOpenMastery = onKanjiWall,
+                    onOpenQuickSettings = { showQuickSettingsDialog = true },
+                    onStartMain = { onStart(SessionMode.CARDS) },
+                    onQuickQuiz = { onStart(SessionMode.QUIZ) },
+                )
+            }
+        }
+        item(key = "graded-reading-card", contentType = "graded-reading-card") {
+            Box(cardModifier) {
+                GradedReadingSetsCard(
+                    selected = selectedGradedLevel,
+                    onSelectLevel = { showGradedLevelDialog = true },
+                    onStudy = onSentenceReader,
+                )
+            }
+        }
+        if (state.recentActivities.isNotEmpty()) {
+            item(key = "recent-activity-card", contentType = "recent-activity-card") {
+                Box(cardModifier) {
+                    RecentActivityCard(
+                        entries = state.recentActivities,
+                        onOpen = onOpenRecentActivity,
                     )
                 }
-                if (state.dueWords > 0) {
-                    item(key = "due-words-card") {
-                        DueWordsActionCard(
-                            dueWords = state.dueWords,
-                            onReviewDueWords = onReviewDueWords,
-                        )
-                    }
-                }
-                item(key = "practice-section") {
-                    PracticeSectionCard(
-                        onStart = onStart,
-                        onStudy = onStudy,
-                        onWordDecks = onWordDecks,
-                        onSentenceReader = onSentenceReader,
-                        onAudioCommute = onAudioCommute,
-                        onKanjiWall = onKanjiWall,
+            }
+        }
+        if (state.dueWords > 0) {
+            item(key = "due-words-card", contentType = "due-words-card") {
+                Box(cardModifier) {
+                    DueWordsActionCard(
+                        dueWords = state.dueWords,
+                        onReviewDueWords = onReviewDueWords,
                     )
-                }
-                item(key = "summary-footer") {
-                    SummaryFooterText(state)
                 }
             }
         }
@@ -477,6 +422,146 @@ private fun NewToJapaneseCard(
 }
 
 @Composable
+private fun StreakMapCard(
+    streakMap: StreakMapState,
+) {
+    val haptics = rememberKanjiHaptics()
+    val days = streakMap.days
+    if (days.isEmpty()) return
+
+    var selectedIndex by rememberSaveable(days.size) { mutableIntStateOf(days.lastIndex) }
+    val safeIndex = selectedIndex.coerceIn(days.indices)
+    val selectedDay: StreakMapDay = days[safeIndex]
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US) }
+    val rows = remember(days) { days.chunked(7) }
+
+    ForgeCard {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "${streakMap.currentStreakDays}日",
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Current streak",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = streakMap.lastStudiedLabel,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Last studied",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                rows.forEachIndexed { rowIdx, week ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        week.forEachIndexed { colIdx, day ->
+                            val absoluteIdx = rowIdx * 7 + colIdx
+                            val isSelected = absoluteIdx == safeIndex
+                            val circleColor = when {
+                                isSelected -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)
+                                day.hasActivity -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                else -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+                            }
+                            val borderMod = if (isSelected) {
+                                Modifier.border(1.5.dp, MaterialTheme.colorScheme.secondary, CircleShape)
+                            } else {
+                                Modifier
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(circleColor)
+                                    .then(borderMod)
+                                    .clickable {
+                                        haptics(KanjiHaptic.TICK)
+                                        selectedIndex = absoluteIdx
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (day.hasActivity) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.secondary),
+                                    )
+                                } else if (day.isToday) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(4.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = selectedDay.date.format(dateFormatter),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = GuidedStudyMetrics.formatStreakDaySummary(selectedDay),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selectedDay.hasActivity) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun GuidedStudyCard(
     state: TodayDashboardState.Ready,
     onOpenInfo: () -> Unit,
@@ -525,15 +610,7 @@ private fun GuidedStudyCard(
                         },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Canvas(modifier = Modifier.size(width = 8.dp, height = 14.dp)) {
-                        val path = Path().apply {
-                            moveTo(size.width, 0f)
-                            lineTo(0f, size.height / 2f)
-                            lineTo(size.width, size.height)
-                            close()
-                        }
-                        drawPath(path = path, color = bubbleColor)
-                    }
+                    SpeechBubbleTail(color = bubbleColor)
                     Surface(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp),
@@ -849,6 +926,106 @@ private fun GradedReadingSetsCard(
 }
 
 @Composable
+private fun RecentActivityCard(
+    entries: List<RecentActivityEntry>,
+    onOpen: (RecentActivityEntry) -> Unit,
+) {
+    val colors = KanjiForgeTheme.colors
+    val haptics = rememberKanjiHaptics()
+    val today = remember { LocalDate.now() }
+    val zone = remember { ZoneId.systemDefault() }
+
+    ForgeCard {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            entries.forEachIndexed { index, entry ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.75.dp,
+                        color = colors.dockBorder.copy(alpha = 0.55f),
+                    )
+                }
+                val badgeBackground = when (entry.kind) {
+                    RecentActivityKind.RADICALS -> MaterialTheme.colorScheme.tertiary
+                    RecentActivityKind.KANA -> MaterialTheme.colorScheme.secondary
+                    RecentActivityKind.STUDY_DECK -> entry.level?.let { colors.jlptColor(it) } ?: MaterialTheme.colorScheme.primary
+                    RecentActivityKind.WORD_DECK -> entry.level?.let { colors.jlptColor(it) } ?: colors.modeQuizAccent
+                    RecentActivityKind.COLLECTION -> colors.modeCardsAccent
+                }
+                val badgeTextColor = if (badgeBackground.luminance() > 0.5f) Color(0xFF1A1714) else Color(0xFFF5F2EC)
+                val subtitle = GuidedStudyMetrics.formatRecentActivitySubtitle(
+                    totalStudyMillis = entry.totalStudyMillis,
+                    lastVisitedAt = entry.lastVisitedAt,
+                    today = today,
+                    zone = zone,
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            haptics(KanjiHaptic.TICK)
+                            onOpen(entry)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(badgeBackground),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = entry.badge,
+                            color = badgeTextColor,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = entry.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = entry.itemCount.toString(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DueWordsActionCard(
     dueWords: Int,
     onReviewDueWords: () -> Unit,
@@ -873,134 +1050,6 @@ private fun DueWordsActionCard(
             }
         }
     }
-}
-
-@Composable
-private fun PracticeSectionCard(
-    onStart: (SessionMode) -> Unit,
-    onStudy: () -> Unit,
-    onWordDecks: () -> Unit,
-    onSentenceReader: () -> Unit,
-    onAudioCommute: () -> Unit,
-    onKanjiWall: () -> Unit,
-) {
-    val themeColors = KanjiForgeTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionLabel(title = "Practice")
-        ForgeCard {
-            Column(Modifier.fillMaxWidth()) {
-                PracticeListRow(
-                    title = "Flashcards",
-                    detail = "Meanings and readings",
-                    icon = Icons.Outlined.AutoStories,
-                    accent = themeColors.modeCardsAccent,
-                ) { onStart(SessionMode.CARDS) }
-                PracticeDivider()
-                PracticeListRow(
-                    title = "Multiple choice",
-                    detail = "Test meanings, readings, words, or sentences",
-                    icon = Icons.Outlined.Quiz,
-                    accent = themeColors.modeQuizAccent,
-                ) { onStart(SessionMode.QUIZ) }
-                PracticeDivider()
-                PracticeListRow(
-                    title = "Write kanji",
-                    detail = "Draw each stroke with touch or pen",
-                    icon = Icons.Outlined.Gesture,
-                    accent = themeColors.modeWritingAccent,
-                ) { onStart(SessionMode.WRITING) }
-                PracticeDivider()
-                PracticeListRow(
-                    title = "Study by sequence",
-                    detail = "JLPT, school grades, KLC & 10-card sets",
-                    icon = Icons.Outlined.Apps,
-                    accent = MaterialTheme.colorScheme.primary,
-                ) { onStudy() }
-                PracticeDivider()
-                PracticeListRow(
-                    title = "Word decks & review",
-                    detail = "JLPT N5–N1 vocabulary flashcards and quizzes",
-                    icon = Icons.AutoMirrored.Outlined.MenuBook,
-                    accent = MaterialTheme.colorScheme.secondary,
-                ) { onWordDecks() }
-                PracticeDivider()
-                PracticeListRow(
-                    title = "Sentence reader (i+1)",
-                    detail = "Immersion sentences ranked by kanji you know",
-                    icon = Icons.Outlined.AutoStories,
-                    accent = MaterialTheme.colorScheme.primary,
-                ) { onSentenceReader() }
-                PracticeDivider()
-                PracticeListRow(
-                    title = "Audio commute",
-                    detail = "Hands-free spoken flashcards with recall pauses",
-                    icon = Icons.Outlined.Headphones,
-                    accent = themeColors.modeQuizAccent,
-                ) { onAudioCommute() }
-                PracticeDivider()
-                PracticeListRow(
-                    title = "Kanji wall",
-                    detail = "Visual FSRS mastery map across JLPT and frequency",
-                    icon = Icons.Outlined.Insights,
-                    accent = themeColors.modeWritingAccent,
-                ) { onKanjiWall() }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PracticeDivider() {
-    HorizontalDivider(
-        thickness = 0.75.dp,
-        color = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.padding(horizontal = 16.dp),
-    )
-}
-
-@Composable
-private fun PracticeListRow(
-    title: String,
-    detail: String,
-    icon: ImageVector,
-    accent: Color,
-    onClick: () -> Unit,
-) {
-    val haptics = rememberKanjiHaptics()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clickable {
-                haptics(KanjiHaptic.TAP)
-                onClick()
-            }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        ModeIconBadge(icon = icon, accent = accent, size = 38.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(
-            Icons.Outlined.ChevronRight,
-            contentDescription = "Start $title",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun SummaryFooterText(state: TodayDashboardState.Ready) {
-    Text(
-        "${state.totalReviewedKanji} kanji reviewed · ${state.reviewedToday} reviews today",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        textAlign = TextAlign.Center,
-    )
 }
 
 @Composable

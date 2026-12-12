@@ -82,6 +82,7 @@ import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.ForgeProgressBar
 import com.kanjiforge.app.ui.components.JapaneseSpeechButton
 import com.kanjiforge.app.ui.components.KanjiHaptic
+import com.kanjiforge.app.ui.components.LocalShowNotesInLists
 import com.kanjiforge.app.ui.components.LocalSpeechSpeaker
 import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.MetricTile
@@ -690,7 +691,7 @@ private fun WordFlashcardBody(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (card.userNote.isNotBlank()) {
+                        if (LocalShowNotesInLists.current && card.userNote.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,

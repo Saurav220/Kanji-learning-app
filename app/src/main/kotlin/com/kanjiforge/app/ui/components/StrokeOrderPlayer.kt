@@ -36,16 +36,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.PathParser
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlinx.coroutines.delay
 import kotlin.math.min
+
+val LocalCharacterFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Serif }
+val LocalStrokeAnimationSpeedMs = staticCompositionLocalOf { 420L }
+val LocalAutoplayStrokeAnimations = staticCompositionLocalOf { false }
+val LocalAnimateStrokes = staticCompositionLocalOf { true }
+val LocalDrawingPadMaxDp = staticCompositionLocalOf { 300 }
+val LocalDrawingPadGridLines = staticCompositionLocalOf { 2 }
+val LocalShowRomaji = staticCompositionLocalOf { true }
+val LocalSimplifyReadings = staticCompositionLocalOf { false }
+val LocalSimplifyMeanings = staticCompositionLocalOf { false }
+val LocalShowNotesInLists = staticCompositionLocalOf { true }
+val LocalLargeExampleText = staticCompositionLocalOf { false }
+val LocalLeftHanded = staticCompositionLocalOf { false }
 
 data class StrokePlaybackState(
     val totalStrokes: Int,
@@ -121,13 +136,19 @@ fun rememberStrokePlaybackController(
     resetKey: Any?,
     totalStrokes: Int,
     initialShowGuide: Boolean = true,
-    stepDelayMs: Long = 420L,
+    stepDelayMs: Long = LocalStrokeAnimationSpeedMs.current,
+    autoplay: Boolean = LocalAutoplayStrokeAnimations.current,
 ): StrokePlaybackController {
     val controller = remember(resetKey) {
         StrokePlaybackController(initialTotalStrokes = totalStrokes, initialShowGuide = initialShowGuide)
     }
     SideEffect {
         controller.syncStrokeCount(totalStrokes, initialShowGuide)
+    }
+    LaunchedEffect(resetKey, autoplay, totalStrokes) {
+        if (autoplay && totalStrokes > 0 && !controller.state.isPlaying && controller.state.visibleCount == 0) {
+            controller.togglePlay()
+        }
     }
     if (controller.state.isPlaying && totalStrokes > 0) {
         LaunchedEffect(resetKey, totalStrokes, stepDelayMs) {
@@ -139,6 +160,9 @@ fun rememberStrokePlaybackController(
     }
     return controller
 }
+
+private val VIEW_BOX_SPLIT_REGEX = Regex("[,\\s]+")
+private val STROKE_CANVAS_SHAPE = RoundedCornerShape(18.dp)
 
 @Composable
 fun StrokePathCanvas(
@@ -157,18 +181,20 @@ fun StrokePathCanvas(
         paths.mapNotNull { runCatching { PathParser.createPathFromPathData(it) }.getOrNull() }
     }
     val bounds = remember(viewBox) {
-        val values = viewBox.trim().split(Regex("[,\\s]+")).mapNotNull(String::toFloatOrNull)
+        val values = viewBox.trim().split(VIEW_BOX_SPLIT_REGEX).mapNotNull(String::toFloatOrNull)
         if (values.size == 4 && values[2] > 0f && values[3] > 0f) values else listOf(0f, 0f, 109f, 109f)
     }
     val reduceMotion = rememberReduceMotion()
+    val globalAnimateStrokes = LocalAnimateStrokes.current
+    val effectiveAnimate = animateActiveStroke && globalAnimateStrokes && !reduceMotion
     val clampedActive = activeCount.coerceIn(0, parsed.size)
     val strokeProgress = remember { Animatable(1f) }
     val partialPath = remember { Path() }
     val pathMeasure = remember { PathMeasure() }
     val startPoint = remember { FloatArray(2) }
 
-    LaunchedEffect(parsed, clampedActive, animateActiveStroke, reduceMotion) {
-        if (animateActiveStroke && !reduceMotion && clampedActive > 0) {
+    LaunchedEffect(parsed, clampedActive, effectiveAnimate) {
+        if (effectiveAnimate && clampedActive > 0) {
             strokeProgress.snapTo(0f)
             strokeProgress.animateTo(
                 targetValue = 1f,
@@ -228,14 +254,13 @@ fun StrokePathCanvas(
         }
     }
 
-    val canvasShape = RoundedCornerShape(18.dp)
     val canvasModifier = modifier
-        .clip(canvasShape)
+        .clip(STROKE_CANVAS_SHAPE)
         .then(
             if (drawBackground) {
                 Modifier
                     .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                    .border(1.dp, colors.cardBorder, canvasShape)
+                    .border(1.dp, colors.cardBorder, STROKE_CANVAS_SHAPE)
             } else {
                 Modifier
             },
@@ -285,7 +310,7 @@ fun StrokePathCanvas(
                 native.drawPath(currentPath, activePaint)
             } else {
                 pathMeasure.setPath(currentPath, false)
-                partialPath.reset()
+                partialPath.rewind()
                 pathMeasure.getSegment(0f, pathMeasure.length * fraction, partialPath, true)
                 native.drawPath(partialPath, activePaint)
             }

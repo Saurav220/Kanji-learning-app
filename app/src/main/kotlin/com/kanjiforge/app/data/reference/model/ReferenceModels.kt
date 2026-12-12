@@ -141,6 +141,9 @@ data class WordFilter(
     val jlpt: Int? = null,
     val partOfSpeech: PartOfSpeech? = null,
     val commonOnly: Boolean = false,
+    val savedOnly: Boolean = false,
+    val tags: Set<String> = emptySet(),
+    val exactMeaningOnly: Boolean = false,
 )
 
 data class KanjiSummary(

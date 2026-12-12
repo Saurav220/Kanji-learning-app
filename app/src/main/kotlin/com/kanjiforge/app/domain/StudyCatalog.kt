@@ -9,6 +9,7 @@ import com.kanjiforge.app.data.reference.model.PagedResult
 import com.kanjiforge.app.data.reference.model.SequenceKanjiRef
 import com.kanjiforge.app.data.reference.model.StudyDeckLevel
 import com.kanjiforge.app.data.reference.model.StudySequenceFamily
+import com.kanjiforge.app.data.reference.model.WordFilter
 import com.kanjiforge.app.data.reference.model.WordSummary
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -58,6 +59,8 @@ sealed interface TodayDashboardState {
         val masteryBuckets: List<IntervalBucket> = GuidedStudyMetrics.computeMasteryBuckets(emptyList()),
         val upcomingSchedule: List<UpcomingDaySlot> = emptyList(),
         val gradedReadingLevels: List<GradedReadingLevelProgress> = emptyList(),
+        val recentActivities: List<RecentActivityEntry> = emptyList(),
+        val streakMap: StreakMapState = StreakMapState(),
     ) : TodayDashboardState
 }
 
@@ -328,15 +331,20 @@ class StudyCatalog(
         val cardStates: List<CardState>,
         val confusions: List<ConfusionPair>,
         val jlptRefs: Map<Int, List<SequenceKanjiRef>>,
+        val radicalCount: Int,
     )
 
     fun observeTodayDashboard(): Flow<TodayDashboardState> {
-        val jlptRefsFlow = cachedOneShot { reference.listStudyDeckRefs(StudySequenceFamily.JLPT) }
+        val catalogSnapshotFlow = cachedOneShot {
+            reference.listStudyDeckRefs(StudySequenceFamily.JLPT) to reference.countRadicals()
+        }
         return combine(
             store.reviews,
             store.sessions,
             store.preferences,
-            combine(store.cardStates, store.confusionPairs, jlptRefsFlow, ::TodayExtraInputs),
+            combine(store.cardStates, store.confusionPairs, catalogSnapshotFlow) { cards, confusions, (jlptRefs, radicalCount) ->
+                TodayExtraInputs(cards, confusions, jlptRefs, radicalCount)
+            },
             clockTick,
         ) { reviews, sessions, prefs, extra, now ->
         val cardStates = extra.cardStates
@@ -387,6 +395,38 @@ class StudyCatalog(
             jlptRefs = extra.jlptRefs,
             kanjiReviews = kanjiReviews,
         )
+        val decodedRecent = RecentActivityCodec.decode(prefs.recentActivityJson)
+        val recentActivities = if (decodedRecent.isNotEmpty()) {
+            decodedRecent.take(4)
+        } else {
+            val starterRadicalsCount = extra.radicalCount.takeIf { it > 0 } ?: 265
+            val starterBeginnerCount = extra.jlptRefs[5]?.size ?: 103
+            listOf(
+                RecentActivityEntry(
+                    id = "radicals",
+                    kind = RecentActivityKind.RADICALS,
+                    title = "Radicals",
+                    badge = "部",
+                    itemCount = starterRadicalsCount,
+                ),
+                RecentActivityEntry(
+                    id = "deck:${StudySequenceFamily.JLPT.name}:5",
+                    kind = RecentActivityKind.STUDY_DECK,
+                    title = StudySequenceFamily.JLPT.shortDeckTitle(5),
+                    badge = "N5",
+                    itemCount = starterBeginnerCount,
+                    familyName = StudySequenceFamily.JLPT.name,
+                    level = 5,
+                ),
+            )
+        }
+        val streakMap = GuidedStudyMetrics.computeStreakMap(
+            reviews = reviews,
+            sessions = sessions,
+            today = today,
+            zone = zone,
+            minStudyMillisPerDay = if (prefs.streakRequiresTarget) prefs.dailyTargetMinutes * 60_000L else 0L,
+        )
 
         TodayDashboardState.Ready(
             dueKanji = kanjiReviews.count { it.dueAt <= now && it.id !in hiddenKanjiIds },
@@ -407,6 +447,8 @@ class StudyCatalog(
             masteryBuckets = masteryBuckets,
             upcomingSchedule = upcomingSchedule,
             gradedReadingLevels = gradedReadingLevels,
+            recentActivities = recentActivities,
+            streakMap = streakMap,
         ) as TodayDashboardState
     }.emitLoadingOnce(TodayDashboardState.Loading)
     }
@@ -993,6 +1035,71 @@ class StudyCatalog(
         )
     }
 
+    suspend fun searchWordsPage(
+        query: String,
+        filter: WordFilter,
+        offset: Int,
+        limit: Int,
+    ): PagedResult<WordSummary> {
+        val parsed = WordSearchQueryParser.parse(query, filter)
+        val savedIds = if (parsed.effectiveFilter.savedOnly) {
+            store.favorites.first()
+                .asSequence()
+                .filter { it.type == ReviewType.WORD }
+                .mapNotNull { it.id.toLongOrNull() }
+                .toSet()
+        } else {
+            emptySet()
+        }
+        return reference.searchWords(
+            query = parsed.text,
+            filters = parsed.effectiveFilter,
+            offset = offset,
+            limit = limit,
+            savedWordIds = savedIds,
+        )
+    }
+
+    suspend fun countWordsMatching(
+        query: String,
+        filter: WordFilter,
+        cap: Int = 1001,
+    ): Int {
+        val parsed = WordSearchQueryParser.parse(query, filter)
+        val savedIds = if (parsed.effectiveFilter.savedOnly) {
+            store.favorites.first()
+                .asSequence()
+                .filter { it.type == ReviewType.WORD }
+                .mapNotNull { it.id.toLongOrNull() }
+                .toSet()
+        } else {
+            emptySet()
+        }
+        return reference.countMatchingWords(
+            query = parsed.text,
+            filters = parsed.effectiveFilter,
+            savedWordIds = savedIds,
+            cap = cap,
+        )
+    }
+
+    suspend fun recordRecentActivity(
+        entry: RecentActivityEntry,
+        addedStudyMillis: Long = 0L,
+    ) {
+        val now = clock.millis()
+        store.updatePreferences { prefs ->
+            val current = RecentActivityCodec.decode(prefs.recentActivityJson)
+            val merged = RecentActivityCodec.mergeActivity(
+                existing = current,
+                entry = entry,
+                addedStudyMillis = addedStudyMillis,
+                nowMillis = now,
+            )
+            prefs.copy(recentActivityJson = RecentActivityCodec.encode(merged))
+        }
+    }
+
     suspend fun toggleFavorite(type: ReviewType, id: String, saved: Boolean) =
         store.toggleFavorite(type, id, saved)
 
@@ -1028,6 +1135,9 @@ class StudyCatalog(
 
     suspend fun createCollectionWithKanji(name: String, kanjiChars: List<String>): String =
         store.createSet(name, kanjiChars.distinct(), emptyList())
+
+    suspend fun createCollectionWithWords(name: String, wordIds: List<Long>): String =
+        store.createSet(name, emptyList(), wordIds.distinct())
 
     suspend fun exportCollectionAnkiTsv(setId: String): String {
         val setSummary = store.sets.first().firstOrNull { it.id == setId }

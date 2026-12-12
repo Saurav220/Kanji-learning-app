@@ -336,6 +336,7 @@ object KanjiForgeTheme {
 @Composable
 fun KanjiForgeTheme(
     themeMode: ThemeMode = ThemeMode.DARK,
+    colorblindSupport: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -343,15 +344,54 @@ fun KanjiForgeTheme(
         ThemeMode.SYSTEM -> if (systemDark) ThemeMode.DARK else ThemeMode.LIGHT
         else -> themeMode
     }
-    val colorScheme = when (resolved) {
+    val baseScheme = when (resolved) {
         ThemeMode.LIGHT -> WashiLightColors
         ThemeMode.AMOLED -> AmoledDarkColors
         ThemeMode.DARK, ThemeMode.SYSTEM -> CharcoalDarkColors
     }
-    val forgeColors = when (resolved) {
+    val baseForgeColors = when (resolved) {
         ThemeMode.LIGHT -> WashiLightKanjiForgeColors
         ThemeMode.AMOLED -> AmoledKanjiForgeColors
         ThemeMode.DARK, ThemeMode.SYSTEM -> CharcoalKanjiForgeColors
+    }
+    val isLightResolved = resolved == ThemeMode.LIGHT
+    val colorScheme = if (!colorblindSupport) {
+        baseScheme
+    } else if (isLightResolved) {
+        baseScheme.copy(
+            secondary = Color(0xFF1F639E),
+            onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = Color(0xFFD4E6F8),
+            onSecondaryContainer = Color(0xFF0C2A45),
+        )
+    } else {
+        baseScheme.copy(
+            secondary = Color(0xFF6BB2EC),
+            onSecondary = Color(0xFF0A243B),
+            secondaryContainer = Color(0xFF172C40),
+            onSecondaryContainer = Color(0xFFC8E3FA),
+        )
+    }
+    val forgeColors = if (!colorblindSupport) {
+        baseForgeColors
+    } else if (isLightResolved) {
+        baseForgeColors.copy(
+            successContainer = Color(0xFFD4E6F8),
+            onSuccessContainer = Color(0xFF0C2A45),
+            ratingGood = Color(0xFF1F639E),
+            modeWritingAccent = Color(0xFF1F639E),
+            readingOnContainer = Color(0xFFD4E6F8),
+            onReadingOn = Color(0xFF0C2A45),
+        )
+    } else {
+        baseForgeColors.copy(
+            successContainer = Color(0xFF172C40),
+            onSuccessContainer = Color(0xFFC8E3FA),
+            ratingGood = Color(0xFF6BB2EC),
+            modeWritingAccent = Color(0xFF6BB2EC),
+            readingOnContainer = Color(0xFF172C40),
+            onReadingOn = Color(0xFFC8E3FA),
+        )
     }
     CompositionLocalProvider(LocalKanjiForgeColors provides forgeColors) {
         MaterialTheme(
@@ -370,6 +410,7 @@ fun KanjiForgeTheme(
 ) {
     KanjiForgeTheme(
         themeMode = if (amoledDark) ThemeMode.AMOLED else ThemeMode.DARK,
+        colorblindSupport = false,
         content = content,
     )
 }

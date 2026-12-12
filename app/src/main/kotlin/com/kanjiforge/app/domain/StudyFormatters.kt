@@ -68,8 +68,10 @@ fun CardDirection.displayLabel(): String = when (this) {
 }
 
 fun QuizPrompt.displayLabel(): String = when (this) {
-    QuizPrompt.MEANING -> "Meanings"
-    QuizPrompt.READING -> "Readings"
+    QuizPrompt.INFO_TO_KANJI -> "Info → Kanji"
+    QuizPrompt.MEANING -> "Kanji → Meaning"
+    QuizPrompt.READING -> "Kanji → Readings"
+    QuizPrompt.EXAMPLE_TO_KANJI -> "Example → Kanji"
     QuizPrompt.WORD -> "Vocabulary"
     QuizPrompt.SENTENCE -> "Sentences"
     QuizPrompt.MIXED -> "Mixed questions"
@@ -79,8 +81,10 @@ fun QuizPrompt.displayLabel(): String = when (this) {
 }
 
 fun QuizPrompt.description(): String = when (this) {
-    QuizPrompt.MEANING -> "Pick the English meaning for each kanji"
-    QuizPrompt.READING -> "Pick the correct on or kun reading"
+    QuizPrompt.INFO_TO_KANJI -> "例)  flower → 花"
+    QuizPrompt.MEANING -> "例)  花 → flower"
+    QuizPrompt.READING -> "例)  花 → カ、はな"
+    QuizPrompt.EXAMPLE_TO_KANJI -> "例)  ○見 【はなみ】 → 花"
     QuizPrompt.WORD -> "Pick a vocabulary word using each kanji"
     QuizPrompt.SENTENCE -> "Pick a sentence using each kanji"
     QuizPrompt.MIXED -> "Rotate through meanings, readings, words, and sentences"

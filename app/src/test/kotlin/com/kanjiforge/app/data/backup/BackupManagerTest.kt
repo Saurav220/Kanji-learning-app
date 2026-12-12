@@ -3,6 +3,7 @@ package com.kanjiforge.app.data.backup
 import com.kanjiforge.app.FakeStudyStore
 import com.kanjiforge.app.MutableClock
 import com.kanjiforge.app.domain.CardDirection
+import com.kanjiforge.app.domain.CharacterFontStyle
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.ReviewRecord
@@ -159,5 +160,56 @@ class BackupManagerTest {
             {"version":2,"favorites":[],"sets":[],"reviews":{"kanji:wrong":{"type":"kanji","id":"日","repetitions":1,"intervalDays":1,"dueAt":1,"lastReviewedAt":1,"lastRating":"good"}}}
         """.trimIndent().toByteArray()
         assertFalse(manager.importFrom(ByteArrayInputStream(mismatchedKey)).success)
+    }
+
+    @Test
+    fun exportAndImportNotesTsvRoundTripsMultiLineNotes() = runTest {
+        val source = FakeStudyStore()
+        source.saveNote(ReviewType.KANJI, "日", "Line one\nLine two")
+        source.saveNote(ReviewType.WORD, "42", "Word mnemonic")
+
+        val out = ByteArrayOutputStream()
+        val exportResult = BackupManager(source).exportNotesTsv(out)
+        assertTrue(exportResult.success)
+
+        val target = FakeStudyStore()
+        val importResult = BackupManager(target).importNotesTsv(ByteArrayInputStream(out.toByteArray()))
+        assertTrue(importResult.success)
+        assertEquals("Line one\nLine two", target.observeNote(ReviewType.KANJI, "日").first())
+        assertEquals("Word mnemonic", target.observeNote(ReviewType.WORD, "42").first())
+    }
+
+    @Test
+    fun includeSettingsInBackupControlsPreferenceOverwriteOnMerge() = runTest {
+        val source = FakeStudyStore()
+        source.updatePreferences {
+            it.copy(
+                characterFont = CharacterFontStyle.SANS,
+                colorblindSupport = true,
+                dailyTargetMinutes = 25,
+                useUnderscoreBlank = true,
+            )
+        }
+        val bytes = BackupManager(source).exportVersion2()
+
+        val preserveTarget = FakeStudyStore()
+        preserveTarget.updatePreferences {
+            it.copy(
+                includeSettingsInBackup = false,
+                dailyTargetMinutes = 40,
+                colorblindSupport = false,
+            )
+        }
+        assertTrue(BackupManager(preserveTarget).mergeVersion2(bytes).success)
+        assertEquals(40, preserveTarget._preferences.first().dailyTargetMinutes)
+        assertFalse(preserveTarget._preferences.first().colorblindSupport)
+
+        val overwriteTarget = FakeStudyStore()
+        assertTrue(BackupManager(overwriteTarget).mergeVersion2(bytes).success)
+        val mergedPrefs = overwriteTarget._preferences.first()
+        assertEquals(CharacterFontStyle.SANS, mergedPrefs.characterFont)
+        assertTrue(mergedPrefs.colorblindSupport)
+        assertEquals(25, mergedPrefs.dailyTargetMinutes)
+        assertTrue(mergedPrefs.useUnderscoreBlank)
     }
 }

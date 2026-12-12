@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -94,7 +93,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -123,12 +121,18 @@ import com.kanjiforge.app.ui.components.ForgeProgressBar
 import com.kanjiforge.app.ui.components.JapaneseSpeechButton
 import com.kanjiforge.app.ui.components.KanjiDrawingPad
 import com.kanjiforge.app.ui.components.KanjiHaptic
+import com.kanjiforge.app.ui.components.LocalCharacterFontFamily
+import com.kanjiforge.app.ui.components.LocalDrawingPadMaxDp
+import com.kanjiforge.app.ui.components.LocalLargeExampleText
+import com.kanjiforge.app.ui.components.LocalLeftHanded
+import com.kanjiforge.app.ui.components.LocalShowNotesInLists
 import com.kanjiforge.app.ui.components.LocalSpeechSpeaker
 import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.MetricTile
 import com.kanjiforge.app.ui.components.RatingButtons
 import com.kanjiforge.app.ui.components.ReadingChipRow
 import com.kanjiforge.app.ui.components.RecessedKanjiFrame
+import com.kanjiforge.app.ui.components.SpeechBubbleTail
 import com.kanjiforge.app.ui.components.StrokeOrderControls
 import com.kanjiforge.app.ui.components.StrokePathCanvas
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
@@ -339,7 +343,7 @@ private fun ActiveSessionContent(
     var writingSuggestedRating by remember(state.index, card.summary.code) { mutableStateOf<Rating?>(null) }
     var cardMenuOpen by remember { mutableStateOf(false) }
     var showSrsOptions by remember { mutableStateOf(false) }
-    var showRomajiTiles by rememberSaveable { mutableStateOf(true) }
+    var showRomajiTiles by rememberSaveable(state.showRomaji) { mutableStateOf(state.showRomaji) }
     val modeLabel = when (state.mode) {
         SessionMode.CARDS -> "Flashcards"
         SessionMode.QUIZ -> state.quizFocus?.let { "Quiz · ${it.displayLabel()}" } ?: "Multiple choice"
@@ -602,15 +606,7 @@ private fun SrsGuidedStudyContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val bubbleBg = MaterialTheme.colorScheme.surfaceContainerHigh
-                    Canvas(modifier = Modifier.size(width = 8.dp, height = 14.dp)) {
-                        val path = Path().apply {
-                            moveTo(size.width, 0f)
-                            lineTo(0f, size.height / 2f)
-                            lineTo(size.width, size.height)
-                            close()
-                        }
-                        drawPath(path = path, color = bubbleBg)
-                    }
+                    SpeechBubbleTail(color = bubbleBg)
                     Surface(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp),
@@ -704,6 +700,8 @@ private fun SrsGuidedStudyContent(
                             cardKey = state.index to card.summary.code,
                             card = card,
                             showRomaji = showRomaji,
+                            simplifyReadings = state.simplifyReadings,
+                            simplifyMeanings = state.simplifyMeanings,
                         )
                         1 -> SrsStrokeOrderPage(card = card)
                         2 -> SrsVocabularyPage(card = card)
@@ -983,13 +981,15 @@ private fun ThreeStyleKanjiShowcase(
 private fun SrsReadingTileRow(
     card: StudyCardState,
     showRomaji: Boolean,
+    simplifyReadings: Boolean = false,
 ) {
     val colors = KanjiForgeTheme.colors
     val haptics = rememberKanjiHaptics()
     val speech = LocalSpeechSpeaker.current
-    val readings = remember(card.summary.code, card.detail.on, card.detail.kun) {
-        card.detail.on.filter(String::isNotBlank).take(4).map { it to true } +
-            card.detail.kun.filter(String::isNotBlank).take(4).map { it to false }
+    val maxPerGroup = if (simplifyReadings) 2 else 4
+    val readings = remember(card.summary.code, card.detail.on, card.detail.kun, simplifyReadings) {
+        card.detail.on.filter(String::isNotBlank).take(maxPerGroup).map { it to true } +
+            card.detail.kun.filter(String::isNotBlank).take(maxPerGroup).map { it to false }
     }
     if (readings.isEmpty()) return
 
@@ -1042,8 +1042,15 @@ private fun SrsOverviewPage(
     cardKey: Any,
     card: StudyCardState,
     showRomaji: Boolean,
+    simplifyReadings: Boolean = false,
+    simplifyMeanings: Boolean = false,
 ) {
-    val meaningText = card.summary.meaning.ifBlank { card.detail.translation.ifBlank { "Meaning unavailable" } }
+    val rawMeaning = card.summary.meaning.ifBlank { card.detail.translation.ifBlank { "Meaning unavailable" } }
+    val meaningText = if (simplifyMeanings) {
+        rawMeaning.split(';', ',').firstOrNull()?.trim().orEmpty().ifBlank { rawMeaning }
+    } else {
+        rawMeaning
+    }
 
     Column(
         modifier = Modifier
@@ -1061,7 +1068,11 @@ private fun SrsOverviewPage(
         )
 
         Spacer(Modifier.height(28.dp))
-        SrsReadingTileRow(card = card, showRomaji = showRomaji)
+        SrsReadingTileRow(
+            card = card,
+            showRomaji = showRomaji,
+            simplifyReadings = simplifyReadings,
+        )
 
         Spacer(Modifier.height(16.dp))
         Text(
@@ -1125,6 +1136,8 @@ private fun SrsStrokeOrderPage(card: StudyCardState) {
 
 @Composable
 private fun SrsVocabularyPage(card: StudyCardState) {
+    val largeExamples = LocalLargeExampleText.current
+    val charFont = LocalCharacterFontFamily.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1161,14 +1174,14 @@ private fun SrsVocabularyPage(card: StudyCardState) {
                             ) {
                                 Text(
                                     text = form,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontFamily = FontFamily.Serif,
+                                    style = if (largeExamples) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                                    fontFamily = charFont,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 if (reading.isNotBlank() && reading != form) {
                                     Text(
                                         text = reading,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = if (largeExamples) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                 }
@@ -1176,7 +1189,7 @@ private fun SrsVocabularyPage(card: StudyCardState) {
                             if (gloss.isNotBlank()) {
                                 Text(
                                     text = gloss,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = if (largeExamples) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -1193,6 +1206,7 @@ private fun SrsVocabularyPage(card: StudyCardState) {
 
 @Composable
 private fun SrsSentencesPage(card: StudyCardState) {
+    val largeExamples = LocalLargeExampleText.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1222,13 +1236,13 @@ private fun SrsSentencesPage(card: StudyCardState) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             FuriganaText(
                                 rawText = sentence.text,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = if (largeExamples) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
                                 showReadings = true,
                             )
                             if (sentence.translation.isNotBlank()) {
                                 Text(
                                     text = sentence.translation,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = if (largeExamples) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -1292,7 +1306,7 @@ private fun SrsComponentsPage(card: StudyCardState) {
                 }
             }
         }
-        if (card.userNote.isNotBlank()) {
+        if (LocalShowNotesInLists.current && card.userNote.isNotBlank()) {
             ForgeCard {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Personal note", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -1412,7 +1426,11 @@ private fun MultipleChoiceQuizContent(
     val haptics = rememberKanjiHaptics()
     val speech = LocalSpeechSpeaker.current
     val speechReady by speech.isReady.collectAsStateWithLifecycle()
+    val charFont = LocalCharacterFontFamily.current
     var elapsedSeconds by remember { mutableIntStateOf(0) }
+    var remainingQuestionSeconds by remember(state.index, card.summary.code, state.quizTimerSeconds) {
+        mutableIntStateOf(state.quizTimerSeconds)
+    }
     var isPaused by remember { mutableStateOf(false) }
     var typedInput by remember(state.index, card.summary.code) { mutableStateOf("") }
     val answered = quiz.selectedAnswer != null
@@ -1424,8 +1442,20 @@ private fun MultipleChoiceQuizContent(
         }
     }
 
-    LaunchedEffect(state.index, card.summary.code, quiz.selectedAnswer, isPaused) {
-        if (quiz.selectedAnswer != null && quiz.wasCorrect && !isPaused) {
+    LaunchedEffect(state.index, card.summary.code, state.quizTimerSeconds, answered, isPaused) {
+        if (state.quizTimerSeconds > 0 && !answered && !quiz.isTyped && !isPaused) {
+            while (remainingQuestionSeconds > 0) {
+                delay(1_000L)
+                remainingQuestionSeconds -= 1
+            }
+            if (!state.isSubmitting) {
+                onSelectQuizOption(null)
+            }
+        }
+    }
+
+    LaunchedEffect(state.index, card.summary.code, quiz.selectedAnswer, isPaused, state.autoAdvanceQuiz) {
+        if (quiz.selectedAnswer != null && quiz.wasCorrect && !isPaused && state.autoAdvanceQuiz) {
             delay(650L)
             onAdvanceQuiz()
         }
@@ -1494,14 +1524,23 @@ private fun MultipleChoiceQuizContent(
                         color = themeColors.topBarContent,
                     )
                     Spacer(Modifier.width(16.dp))
+                    val timerUrgent = state.quizTimerSeconds > 0 && !answered && remainingQuestionSeconds in 1..3
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = if (timerUrgent) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
                     ) {
                         Text(
-                            text = timerText,
+                            text = if (state.quizTimerSeconds > 0) "$timerText · ${remainingQuestionSeconds}s" else timerText,
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (timerUrgent) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
@@ -1611,6 +1650,52 @@ private fun MultipleChoiceQuizContent(
                         Text("0.7× Slow")
                     }
                 }
+            } else if (quiz.prompt == QuizPrompt.INFO_TO_KANJI) {
+                if (answered) {
+                    Text(
+                        text = card.summary.character,
+                        fontFamily = charFont,
+                        fontSize = 68.sp,
+                        lineHeight = 76.sp,
+                        color = themeColors.ratingGood,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                Text(
+                    text = card.summary.meaning.ifBlank { card.detail.translation.ifBlank { card.summary.character } },
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 34.sp,
+                    lineHeight = 42.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+            } else if (quiz.prompt == QuizPrompt.EXAMPLE_TO_KANJI) {
+                Text(
+                    text = quiz.maskedExampleWord.orEmpty().ifBlank { card.summary.meaning },
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 48.sp,
+                    lineHeight = 56.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                quiz.exampleReading?.let { readingText ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "【$readingText】",
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                quiz.exampleMeaning?.let { meaningHint ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = meaningHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             } else {
                 if (card.detail.strokePaths.isNotEmpty()) {
                     StrokePathCanvas(
@@ -1625,7 +1710,7 @@ private fun MultipleChoiceQuizContent(
                 } else {
                     Text(
                         text = card.summary.character,
-                        fontFamily = FontFamily.Serif,
+                        fontFamily = charFont,
                         fontSize = 112.sp,
                         lineHeight = 122.sp,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1633,11 +1718,20 @@ private fun MultipleChoiceQuizContent(
                 }
             }
 
-            val showReadings = answered ||
-                (quiz.prompt != QuizPrompt.READING && quiz.prompt != QuizPrompt.TYPED_READING && !quiz.isListening)
+            val showReadings = answered || (
+                !state.hideQuizReadingHints &&
+                    quiz.prompt != QuizPrompt.READING &&
+                    quiz.prompt != QuizPrompt.TYPED_READING &&
+                    quiz.prompt != QuizPrompt.EXAMPLE_TO_KANJI &&
+                    !quiz.isListening
+                )
             if (showReadings) {
                 Spacer(Modifier.height(14.dp))
-                SrsReadingTileRow(card = card, showRomaji = true)
+                SrsReadingTileRow(
+                    card = card,
+                    showRomaji = state.showRomaji,
+                    simplifyReadings = state.simplifyReadings,
+                )
             }
         }
 
@@ -1726,6 +1820,8 @@ private fun MultipleChoiceQuizContent(
                     }
                 }
             } else {
+                val isKanjiChoice = quiz.prompt == QuizPrompt.INFO_TO_KANJI ||
+                    quiz.prompt == QuizPrompt.EXAMPLE_TO_KANJI
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     quiz.options.chunked(2).forEach { pair ->
                         Row(
@@ -1740,7 +1836,8 @@ private fun MultipleChoiceQuizContent(
                                     isWrongSelected = quiz.selectedAnswer == option && option != quiz.correctAnswer,
                                     enabled = !answered && !state.isSubmitting,
                                     minHeight = 76,
-                                    fontSize = 18,
+                                    fontSize = if (isKanjiChoice) 32 else 18,
+                                    useSerif = isKanjiChoice,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         haptics(if (option == quiz.correctAnswer) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
@@ -1756,7 +1853,7 @@ private fun MultipleChoiceQuizContent(
                 }
             }
 
-            if (answered && !quiz.wasCorrect) {
+            if (answered && (!quiz.wasCorrect || !state.autoAdvanceQuiz)) {
                 Button(
                     onClick = {
                         haptics(KanjiHaptic.TAP)
@@ -1842,6 +1939,7 @@ private fun QuizAnswerOptionTile(
     enabled: Boolean,
     minHeight: Int,
     fontSize: Int,
+    useSerif: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -1865,6 +1963,7 @@ private fun QuizAnswerOptionTile(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    val charFont = LocalCharacterFontFamily.current
     Surface(
         modifier = modifier
             .heightIn(min = minHeight.dp)
@@ -1880,6 +1979,7 @@ private fun QuizAnswerOptionTile(
         ) {
             Text(
                 text = option,
+                fontFamily = if (useSerif) charFont else FontFamily.SansSerif,
                 fontSize = fontSize.sp,
                 lineHeight = (fontSize + 4).sp,
                 fontWeight = if (isCorrectOption && answered) FontWeight.SemiBold else FontWeight.Normal,
@@ -2156,10 +2256,10 @@ private fun WritingBody(
     fun DrawingActionRow() {
         val canReset = drawnPaths.isNotEmpty() || matchedStrokeCount > 0 || hintStrokeIndex != null || peekingStrokeIndex != null
         val canPeek = guidedActive && matchedStrokeCount < strokes.size
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        val leftHanded = LocalLeftHanded.current
+
+        @Composable
+        fun UndoButton(mod: Modifier) {
             OutlinedButton(
                 onClick = {
                     haptics(KanjiHaptic.TICK)
@@ -2175,28 +2275,34 @@ private fun WritingBody(
                 },
                 enabled = if (guidedActive) matchedStrokeCount > 0 else drawnPaths.isNotEmpty(),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                modifier = mod.heightIn(min = 48.dp),
             ) {
                 Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
                 Text("Undo", style = MaterialTheme.typography.labelLarge)
             }
-            if (guidedActive) {
-                OutlinedButton(
-                    onClick = {
-                        haptics(KanjiHaptic.TAP)
-                        hintsUsed += 1
-                        peekingStrokeIndex = matchedStrokeCount
-                    },
-                    enabled = canPeek,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) {
-                    Icon(Icons.Outlined.Visibility, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Peek", style = MaterialTheme.typography.labelLarge)
-                }
+        }
+
+        @Composable
+        fun PeekButton(mod: Modifier) {
+            OutlinedButton(
+                onClick = {
+                    haptics(KanjiHaptic.TAP)
+                    hintsUsed += 1
+                    peekingStrokeIndex = matchedStrokeCount
+                },
+                enabled = canPeek,
+                shape = RoundedCornerShape(10.dp),
+                modifier = mod.heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Outlined.Visibility, contentDescription = null)
+                Spacer(Modifier.width(4.dp))
+                Text("Peek", style = MaterialTheme.typography.labelLarge)
             }
+        }
+
+        @Composable
+        fun ClearButton(mod: Modifier) {
             OutlinedButton(
                 onClick = {
                     haptics(KanjiHaptic.TAP)
@@ -2211,19 +2317,35 @@ private fun WritingBody(
                 },
                 enabled = canReset,
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                modifier = mod.heightIn(min = 48.dp),
             ) {
                 Icon(Icons.Outlined.Clear, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
                 Text("Clear", style = MaterialTheme.typography.labelLarge)
             }
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (leftHanded) {
+                ClearButton(Modifier.weight(1f))
+                if (guidedActive) PeekButton(Modifier.weight(1f))
+                UndoButton(Modifier.weight(1f))
+            } else {
+                UndoButton(Modifier.weight(1f))
+                if (guidedActive) PeekButton(Modifier.weight(1f))
+                ClearButton(Modifier.weight(1f))
+            }
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp)) {
         val isLandscape = maxWidth >= 560.dp && maxWidth > maxHeight
+        val maxPadDp = LocalDrawingPadMaxDp.current.dp
         if (isLandscape) {
-            val padSize = (maxHeight - 8.dp).coerceAtMost(maxWidth * 0.45f).coerceAtLeast(160.dp)
+            val padSize = (maxHeight - 8.dp).coerceAtMost(maxWidth * 0.45f).coerceAtMost(maxPadDp).coerceAtLeast(160.dp)
             Row(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -2256,7 +2378,7 @@ private fun WritingBody(
                 WritingPadSurface(
                     Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 300.dp)
+                        .widthIn(max = maxPadDp)
                         .aspectRatio(1f)
                         .align(Alignment.CenterHorizontally),
                 )

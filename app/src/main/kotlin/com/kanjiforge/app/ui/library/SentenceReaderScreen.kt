@@ -50,10 +50,12 @@ import com.kanjiforge.app.ui.components.FuriganaText
 import com.kanjiforge.app.ui.components.JapaneseSpeechButton
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalShowFurigana
+import com.kanjiforge.app.ui.components.LocalSpeechReady
 import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.QuickInspectKanjiSheet
 import com.kanjiforge.app.ui.components.ScreenHeading
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
+import com.kanjiforge.app.ui.theme.KanjiForgeColors
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -133,12 +135,29 @@ fun SentenceReaderScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val globalFurigana = LocalShowFurigana.current
+    val speechReady = LocalSpeechReady.current
     var showFurigana by remember(globalFurigana) { mutableStateOf(globalFurigana) }
     val haptics = rememberKanjiHaptics()
+    val colors = KanjiForgeTheme.colors
     val chipColors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
     )
+    val readyContent = uiState.content as? SentenceReaderState.Ready
+    val filteredSentences = remember(readyContent, uiState.filter) {
+        readyContent?.let { content ->
+            content.sentences.filter { item ->
+                when (uiState.filter) {
+                    ReaderFilter.RECOMMENDED -> item.readability != SentenceReadability.CHALLENGE || item.unknownChars.size <= 2
+                    ReaderFilter.ONE_UNKNOWN -> item.readability == SentenceReadability.ONE_UNKNOWN
+                    ReaderFilter.READABLE -> item.readability == SentenceReadability.FULLY_READABLE
+                    ReaderFilter.ALL -> true
+                }
+            }.ifEmpty {
+                if (uiState.filter == ReaderFilter.RECOMMENDED) content.sentences else emptyList()
+            }
+        }.orEmpty()
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -224,24 +243,13 @@ fun SentenceReaderScreen(
                     }
                 }
 
-                val filtered = content.sentences.filter { item ->
-                    when (uiState.filter) {
-                        ReaderFilter.RECOMMENDED -> item.readability != SentenceReadability.CHALLENGE || item.unknownChars.size <= 2
-                        ReaderFilter.ONE_UNKNOWN -> item.readability == SentenceReadability.ONE_UNKNOWN
-                        ReaderFilter.READABLE -> item.readability == SentenceReadability.FULLY_READABLE
-                        ReaderFilter.ALL -> true
-                    }
-                }.ifEmpty {
-                    if (uiState.filter == ReaderFilter.RECOMMENDED) content.sentences else emptyList()
-                }
-
-                if (filtered.isEmpty()) {
-                    item(key = "reader-empty") {
+                if (filteredSentences.isEmpty()) {
+                    item(key = "reader-empty", contentType = "reader-empty") {
                         EmptyMessage("No matching sentences yet", "Study more kanji or switch filter to All.")
                     }
                 } else {
                     items(
-                        items = filtered,
+                        items = filteredSentences,
                         key = { it.sentence.id },
                         contentType = { "immersion-sentence" },
                     ) { entry ->
@@ -249,6 +257,9 @@ fun SentenceReaderScreen(
                             entry = entry,
                             showFurigana = showFurigana,
                             globalShowTranslation = uiState.showTranslations,
+                            speechReady = speechReady,
+                            colors = colors,
+                            haptics = haptics,
                             onInspectKanji = viewModel::inspectKanji,
                         )
                     }
@@ -285,10 +296,11 @@ private fun ImmersionSentenceCard(
     entry: ImmersionSentence,
     showFurigana: Boolean,
     globalShowTranslation: Boolean,
+    speechReady: Boolean,
+    colors: KanjiForgeColors,
+    haptics: (KanjiHaptic) -> Unit,
     onInspectKanji: (String) -> Unit,
 ) {
-    val colors = KanjiForgeTheme.colors
-    val haptics = rememberKanjiHaptics()
     var localReveal by remember(entry.sentence.id) { mutableStateOf(false) }
     val showTranslation = globalShowTranslation || localReveal
 
@@ -323,7 +335,11 @@ private fun ImmersionSentenceCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    JapaneseSpeechButton(entry.sentence.plainText, contentDescription = "Listen")
+                    JapaneseSpeechButton(
+                        text = entry.sentence.plainText,
+                        contentDescription = "Listen",
+                        isReady = speechReady,
+                    )
                 }
             }
 

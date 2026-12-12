@@ -11,6 +11,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 
 val LocalSnackbarHostState = staticCompositionLocalOf<SnackbarHostState?> { null }
+val LocalDisableVibrations = staticCompositionLocalOf { false }
+val LocalReduceMotionOverride = staticCompositionLocalOf<Boolean?> { null }
 
 enum class KanjiHaptic {
     TAP,
@@ -23,32 +25,36 @@ enum class KanjiHaptic {
 @Composable
 fun rememberKanjiHaptics(): (KanjiHaptic) -> Unit {
     val view = LocalView.current
-    return remember(view) {
+    val disabled = LocalDisableVibrations.current
+    return remember(view, disabled) {
         { kind ->
-            val feedbackCode = when (kind) {
-                KanjiHaptic.TAP -> HapticFeedbackConstants.CONTEXT_CLICK
-                KanjiHaptic.TICK -> HapticFeedbackConstants.CLOCK_TICK
-                KanjiHaptic.HEAVY -> HapticFeedbackConstants.LONG_PRESS
-                KanjiHaptic.CONFIRM -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    HapticFeedbackConstants.CONFIRM
-                } else {
-                    HapticFeedbackConstants.CONTEXT_CLICK
+            if (!disabled) {
+                val feedbackCode = when (kind) {
+                    KanjiHaptic.TAP -> HapticFeedbackConstants.CONTEXT_CLICK
+                    KanjiHaptic.TICK -> HapticFeedbackConstants.CLOCK_TICK
+                    KanjiHaptic.HEAVY -> HapticFeedbackConstants.LONG_PRESS
+                    KanjiHaptic.CONFIRM -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.CONFIRM
+                    } else {
+                        HapticFeedbackConstants.CONTEXT_CLICK
+                    }
+                    KanjiHaptic.REJECT -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.REJECT
+                    } else {
+                        HapticFeedbackConstants.LONG_PRESS
+                    }
                 }
-                KanjiHaptic.REJECT -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    HapticFeedbackConstants.REJECT
-                } else {
-                    HapticFeedbackConstants.LONG_PRESS
-                }
+                runCatching { view.performHapticFeedback(feedbackCode) }
             }
-            runCatching { view.performHapticFeedback(feedbackCode) }
         }
     }
 }
 
 @Composable
 fun rememberReduceMotion(): Boolean {
+    val override = LocalReduceMotionOverride.current
     val context = LocalContext.current
-    return remember(context) {
+    val systemReduced = remember(context) {
         runCatching {
             Settings.Global.getFloat(
                 context.contentResolver,
@@ -57,4 +63,5 @@ fun rememberReduceMotion(): Boolean {
             ) == 0f
         }.getOrDefault(false)
     }
+    return override ?: systemReduced
 }

@@ -32,17 +32,40 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 class SqliteReferenceCatalog private constructor(
     private val handle: SQLiteDatabase,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ReferenceCatalog {
 
+    private val cachedDeckLevels = ConcurrentHashMap<StudySequenceFamily, List<StudyDeckLevel>>()
+    private val cachedDeckRefs = ConcurrentHashMap<StudySequenceFamily, Map<Int, List<SequenceKanjiRef>>>()
+
+    @Volatile
+    private var cachedWordTagCounts: Map<String, Int>? = null
+
+    @Volatile
+    private var cachedJlptWordRefs: Map<Int, List<Long>>? = null
+
+    @Volatile
+    private var cachedKana: List<KanaSummary>? = null
+
+    @Volatile
+    private var cachedRadicals: List<RadicalSummary>? = null
+
+    @Volatile
+    private var cachedRadicalCount: Int? = null
+
+    @Volatile
+    private var cachedTotalKanji: Int? = null
+
     override suspend fun listStudyDeckLevels(family: StudySequenceFamily): List<StudyDeckLevel> =
         withContext(ioDispatcher) {
+            cachedDeckLevels[family]?.let { return@withContext it }
             val levelColumn = family.levelColumn
-            if (levelColumn == null) {
-                return@withContext handle.rawQuery(
+            val result = if (levelColumn == null) {
+                handle.rawQuery(
                     "SELECT COUNT(*) FROM kanji_sequence WHERE ${family.rankColumn}>0",
                     null,
                 ).use { cursor ->
@@ -52,21 +75,25 @@ class SqliteReferenceCatalog private constructor(
                         emptyList()
                     }
                 }
-            }
-            val order = if (family.levelsDescending) "DESC" else "ASC"
-            handle.rawQuery(
-                "SELECT $levelColumn,COUNT(*) FROM kanji_sequence " +
-                    "WHERE $levelColumn>0 GROUP BY $levelColumn ORDER BY $levelColumn $order",
-                null,
-            ).use { cursor ->
-                buildList {
-                    while (cursor.moveToNext()) add(StudyDeckLevel(family, cursor.getInt(0), cursor.getInt(1)))
+            } else {
+                val order = if (family.levelsDescending) "DESC" else "ASC"
+                handle.rawQuery(
+                    "SELECT $levelColumn,COUNT(*) FROM kanji_sequence " +
+                        "WHERE $levelColumn>0 GROUP BY $levelColumn ORDER BY $levelColumn $order",
+                    null,
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(StudyDeckLevel(family, cursor.getInt(0), cursor.getInt(1)))
+                    }
                 }
             }
+            cachedDeckLevels[family] = result
+            result
         }
 
     override suspend fun listStudyDeckRefs(family: StudySequenceFamily): Map<Int, List<SequenceKanjiRef>> =
         withContext(ioDispatcher) {
+            cachedDeckRefs[family]?.let { return@withContext it }
             val levelColumn = family.levelColumn
             val levelExpr = levelColumn?.let { "s.$it" } ?: "0"
             val where = if (levelColumn == null) "s.${family.rankColumn}>0" else "s.$levelColumn>0"
@@ -84,6 +111,7 @@ class SqliteReferenceCatalog private constructor(
                     grouped.getOrPut(level) { mutableListOf() }.add(ref)
                 }
             }
+            cachedDeckRefs[family] = grouped
             grouped
         }
 
@@ -313,46 +341,123 @@ class SqliteReferenceCatalog private constructor(
         }
     }
 
+    private data class BuiltWordQuery(
+        val from: String,
+        val where: String,
+        val args: List<String>,
+        val impossibleEmpty: Boolean = false,
+    )
+
+    private fun buildWordSearchQuery(
+        query: String,
+        filters: WordFilter,
+        savedWordIds: Set<Long>,
+    ): BuiltWordQuery {
+        val needle = normalize(query.trim())
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        var useFts = false
+
+        if (needle.isNotEmpty()) {
+            if (filters.exactMeaningOnly) {
+                clauses += "(LOWER(w.glosses_json) LIKE ? OR LOWER(w.translation) LIKE ?)"
+                val lowerNeedle = needle.lowercase(Locale.ROOT)
+                args += "%$lowerNeedle%"
+                args += "%$lowerNeedle%"
+            } else {
+                useFts = wordSearchUsesFts(needle)
+                if (useFts) {
+                    val queryGrams = grams(needle)
+                    if (queryGrams.isEmpty()) return BuiltWordQuery("words w", "", emptyList(), impossibleEmpty = true)
+                    // The default Android FTS4 parser supports implicit AND between terms.
+                    val match = queryGrams.joinToString(" ") { "\"$it\"" }
+                    clauses += "word_search_fts MATCH ?"
+                    args += match
+                }
+                clauses += "instr(w.search_text,?)>0"
+                args += needle
+            }
+        }
+        filters.jlpt?.let { clauses += "w.jlpt=?"; args += it.toString() }
+        if (filters.commonOnly) clauses += "w.common=1"
+        if (filters.savedOnly) {
+            if (savedWordIds.isEmpty()) return BuiltWordQuery("words w", "", emptyList(), impossibleEmpty = true)
+            clauses += "w.id IN (${savedWordIds.sorted().joinToString(",")})"
+        }
+        filters.partOfSpeech?.let { clauses += posSqlClause(it) }
+        filters.tags.sorted().forEach { tag ->
+            clauses += "w.tags_json LIKE ?"
+            args += "%\"$tag\"%"
+        }
+        val from = if (!useFts) "words w" else "word_search_fts JOIN words w ON w.id=word_search_fts.word_id"
+        val where = if (clauses.isEmpty()) "" else "WHERE ${clauses.joinToString(" AND ")}"
+        return BuiltWordQuery(from = from, where = where, args = args)
+    }
+
     override suspend fun searchWords(
         query: String,
         filters: WordFilter,
         offset: Int,
         limit: Int,
+        savedWordIds: Set<Long>,
     ): PagedResult<WordSummary> = withContext(ioDispatcher) {
-        val needle = normalize(query.trim())
-        val clauses = mutableListOf<String>()
-        val args = mutableListOf<String>()
-        val useFts = wordSearchUsesFts(needle)
-        if (needle.isNotEmpty()) {
-            if (useFts) {
-                val queryGrams = grams(needle)
-                if (queryGrams.isEmpty()) return@withContext PagedResult(emptyList(), false)
-                // The default Android FTS4 parser supports implicit AND between terms.
-                val match = queryGrams.joinToString(" ") { "\"$it\"" }
-                clauses += "word_search_fts MATCH ?"
-                args += match
-            }
-            clauses += "instr(w.search_text,?)>0"
-            args += needle
-        }
-        filters.jlpt?.let { clauses += "w.jlpt=?"; args += it.toString() }
-        if (filters.commonOnly) clauses += "w.common=1"
-        filters.partOfSpeech?.let { clauses += posSqlClause(it) }
-        val from = if (!useFts) "words w" else "word_search_fts JOIN words w ON w.id=word_search_fts.word_id"
-        val where = if (clauses.isEmpty()) "" else "WHERE ${clauses.joinToString(" AND ")}"
+        val built = buildWordSearchQuery(query, filters, savedWordIds)
+        if (built.impossibleEmpty) return@withContext PagedResult(emptyList(), false)
         val safeLimit = limit.coerceIn(1, 200)
         val safeOffset = offset.coerceAtLeast(0)
         val rows = handle.rawQuery(
             "SELECT w.id,w.forms_json,w.readings_json,w.romaji_json,w.glosses_json,w.tags_json,w.jlpt,w.common,w.translation,w.notes " +
-                "FROM $from $where ORDER BY w.common DESC,w.jlpt IS NULL,w.jlpt,w.id LIMIT ${safeLimit + 1} OFFSET $safeOffset",
-            args.toTypedArray(),
+                "FROM ${built.from} ${built.where} ORDER BY w.common DESC,w.jlpt IS NULL,w.jlpt,w.id LIMIT ${safeLimit + 1} OFFSET $safeOffset",
+            built.args.toTypedArray(),
         ).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.toWordSummary()) }
         }
         PagedResult(rows.take(safeLimit), rows.size > safeLimit)
     }
 
+    override suspend fun countMatchingWords(
+        query: String,
+        filters: WordFilter,
+        savedWordIds: Set<Long>,
+        cap: Int,
+    ): Int = withContext(ioDispatcher) {
+        val built = buildWordSearchQuery(query, filters, savedWordIds)
+        if (built.impossibleEmpty) return@withContext 0
+        val safeCap = cap.coerceIn(1, 5000)
+        handle.rawQuery(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM ${built.from} ${built.where} LIMIT $safeCap)",
+            built.args.toTypedArray(),
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+    }
+
+    override suspend fun countWordTags(): Map<String, Int> = withContext(ioDispatcher) {
+        cachedWordTagCounts?.let { return@withContext it }
+        val counts = HashMap<String, Int>(400)
+        handle.rawQuery("SELECT tags_json FROM words", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val raw = cursor.getString(0) ?: continue
+                var i = 0
+                while (i < raw.length) {
+                    val start = raw.indexOf('"', i)
+                    if (start < 0) break
+                    val end = raw.indexOf('"', start + 1)
+                    if (end < 0) break
+                    if (end > start + 1) {
+                        val tag = raw.substring(start + 1, end)
+                        counts[tag] = (counts[tag] ?: 0) + 1
+                    }
+                    i = end + 1
+                }
+            }
+        }
+        cachedWordTagCounts = counts
+        counts
+    }
+
     override suspend fun listJlptWordRefs(): Map<Int, List<Long>> = withContext(ioDispatcher) {
+        cachedJlptWordRefs?.let { return@withContext it }
         val grouped = linkedMapOf<Int, MutableList<Long>>()
         handle.rawQuery(
             "SELECT jlpt,id FROM words WHERE jlpt BETWEEN 1 AND 5 ORDER BY jlpt DESC,common DESC,id",
@@ -364,6 +469,7 @@ class SqliteReferenceCatalog private constructor(
                 grouped.getOrPut(level) { mutableListOf() }.add(id)
             }
         }
+        cachedJlptWordRefs = grouped
         grouped
     }
 
@@ -408,7 +514,8 @@ class SqliteReferenceCatalog private constructor(
         }
 
     override suspend fun listKana(): List<KanaSummary> = withContext(ioDispatcher) {
-        handle.rawQuery(
+        cachedKana?.let { return@withContext it }
+        val list = handle.rawQuery(
             "SELECT character,reading,example,meaning,translation,origin,katakana,archaic,diacritic,stroke_count,stroke_paths_json " +
                 "FROM kana ORDER BY sequence,character",
             null,
@@ -424,10 +531,13 @@ class SqliteReferenceCatalog private constructor(
                 }
             }
         }
+        cachedKana = list
+        list
     }
 
     override suspend fun listAllRadicals(): List<RadicalSummary> = withContext(ioDispatcher) {
-        handle.rawQuery(
+        cachedRadicals?.let { return@withContext it }
+        val list = handle.rawQuery(
             "SELECT code,character,meaning,reading,stroke_count,sequence,stroke_paths_json FROM radicals ORDER BY sequence,code",
             null,
         ).use { cursor ->
@@ -442,6 +552,18 @@ class SqliteReferenceCatalog private constructor(
                 }
             }
         }
+        cachedRadicals = list
+        cachedRadicalCount = list.size
+        list
+    }
+
+    override suspend fun countRadicals(): Int = withContext(ioDispatcher) {
+        cachedRadicalCount?.let { return@withContext it }
+        val count = handle.rawQuery("SELECT COUNT(*) FROM radicals", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+        cachedRadicalCount = count
+        count
     }
 
     override suspend fun searchOutlier(query: String, offset: Int, limit: Int): PagedResult<OutlierSummary> =
@@ -667,12 +789,25 @@ class SqliteReferenceCatalog private constructor(
     }
 
     override suspend fun countTotalKanji(): Int = withContext(ioDispatcher) {
-        handle.rawQuery("SELECT COUNT(*) FROM kanji", null).use { cursor ->
+        cachedTotalKanji?.let { return@withContext it }
+        val count = handle.rawQuery("SELECT COUNT(*) FROM kanji", null).use { cursor ->
             if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
+        cachedTotalKanji = count
+        count
     }
 
-    override fun close() = handle.close()
+    override fun close() {
+        cachedDeckLevels.clear()
+        cachedDeckRefs.clear()
+        cachedWordTagCounts = null
+        cachedJlptWordRefs = null
+        cachedKana = null
+        cachedRadicals = null
+        cachedRadicalCount = null
+        cachedTotalKanji = null
+        handle.close()
+    }
 
     private fun Cursor.toKanjiSummary() = KanjiSummary(
         getInt(0), text(1), text(2), nullableInt(3), nullableInt(4), nullableInt(5), nullableInt(6),

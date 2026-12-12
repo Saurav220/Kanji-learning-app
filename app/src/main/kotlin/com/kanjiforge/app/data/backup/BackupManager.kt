@@ -2,13 +2,16 @@ package com.kanjiforge.app.data.backup
 
 import com.kanjiforge.app.domain.BackupPayload
 import com.kanjiforge.app.domain.CardDirection
+import com.kanjiforge.app.domain.CharacterFontStyle
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.ReviewRecord
 import com.kanjiforge.app.domain.ReviewScheduler
 import com.kanjiforge.app.domain.ReviewType
+import com.kanjiforge.app.domain.ScreenOrientationMode
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionRecord
+import com.kanjiforge.app.domain.StrokeAnimationSpeed
 import com.kanjiforge.app.domain.StudyPreferences
 import com.kanjiforge.app.domain.StudySet
 import com.kanjiforge.app.domain.StudyStore
@@ -94,6 +97,37 @@ class BackupManager(
         val speechRate: Float = 1.0f,
         val brushStyle: Boolean = true,
         val smartDistractors: Boolean = true,
+        val characterFont: String = "serif",
+        val screenOrientation: String = "system",
+        val strokeAnimationSpeed: String = "normal",
+        val autoplayStrokeAnimations: Boolean = false,
+        val keepScreenOn: Boolean = false,
+        val removeTransitions: Boolean = false,
+        val removeStrokeTransitions: Boolean = false,
+        val showNotesInLists: Boolean = true,
+        val drawingPadMaxDp: Int = 300,
+        val drawingPadGridLines: Int = 2,
+        val largeExampleText: Boolean = false,
+        val colorblindSupport: Boolean = false,
+        val leftHanded: Boolean = false,
+        val showRomaji: Boolean = true,
+        val simplifyReadings: Boolean = false,
+        val simplifyMeanings: Boolean = false,
+        val disableVibrations: Boolean = false,
+        val dailyTargetMinutes: Int = 10,
+        val streakRequiresTarget: Boolean = false,
+        val quizTimerSeconds: Int = 0,
+        val maxSessionSize: Int = 20,
+        val prioritizeNewKanji: Boolean = false,
+        val hideQuizReadingHints: Boolean = false,
+        val autoAdvanceQuiz: Boolean = true,
+        val reminderRequireStreak: Boolean = false,
+        val reminderUseStudyTarget: Boolean = false,
+        val reminderCustomMessage: String = "",
+        val targetReachedNotification: Boolean = false,
+        val includeSettingsInBackup: Boolean = true,
+        val useUnderscoreBlank: Boolean = false,
+        val ignoreSystemReduceMotion: Boolean = false,
     )
 
     private val prettyJson = Json {
@@ -157,6 +191,37 @@ class BackupManager(
                 speechRate = snapshot.preferences.speechRate,
                 brushStyle = snapshot.preferences.brushStyle,
                 smartDistractors = snapshot.preferences.smartDistractors,
+                characterFont = snapshot.preferences.characterFont.name.lowercase(),
+                screenOrientation = snapshot.preferences.screenOrientation.name.lowercase(),
+                strokeAnimationSpeed = snapshot.preferences.strokeAnimationSpeed.name.lowercase(),
+                autoplayStrokeAnimations = snapshot.preferences.autoplayStrokeAnimations,
+                keepScreenOn = snapshot.preferences.keepScreenOn,
+                removeTransitions = snapshot.preferences.removeTransitions,
+                removeStrokeTransitions = snapshot.preferences.removeStrokeTransitions,
+                showNotesInLists = snapshot.preferences.showNotesInLists,
+                drawingPadMaxDp = snapshot.preferences.drawingPadMaxDp,
+                drawingPadGridLines = snapshot.preferences.drawingPadGridLines,
+                largeExampleText = snapshot.preferences.largeExampleText,
+                colorblindSupport = snapshot.preferences.colorblindSupport,
+                leftHanded = snapshot.preferences.leftHanded,
+                showRomaji = snapshot.preferences.showRomaji,
+                simplifyReadings = snapshot.preferences.simplifyReadings,
+                simplifyMeanings = snapshot.preferences.simplifyMeanings,
+                disableVibrations = snapshot.preferences.disableVibrations,
+                dailyTargetMinutes = snapshot.preferences.dailyTargetMinutes,
+                streakRequiresTarget = snapshot.preferences.streakRequiresTarget,
+                quizTimerSeconds = snapshot.preferences.quizTimerSeconds,
+                maxSessionSize = snapshot.preferences.maxSessionSize,
+                prioritizeNewKanji = snapshot.preferences.prioritizeNewKanji,
+                hideQuizReadingHints = snapshot.preferences.hideQuizReadingHints,
+                autoAdvanceQuiz = snapshot.preferences.autoAdvanceQuiz,
+                reminderRequireStreak = snapshot.preferences.reminderRequireStreak,
+                reminderUseStudyTarget = snapshot.preferences.reminderUseStudyTarget,
+                reminderCustomMessage = snapshot.preferences.reminderCustomMessage,
+                targetReachedNotification = snapshot.preferences.targetReachedNotification,
+                includeSettingsInBackup = snapshot.preferences.includeSettingsInBackup,
+                useUnderscoreBlank = snapshot.preferences.useUnderscoreBlank,
+                ignoreSystemReduceMotion = snapshot.preferences.ignoreSystemReduceMotion,
             ),
             notes = snapshot.notes,
             suspended = snapshot.suspended,
@@ -193,6 +258,67 @@ class BackupManager(
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             BackupResult(false, error.message ?: "Could not read backup file.")
+        }
+    }
+
+    suspend fun exportNotesTsv(output: OutputStream): BackupResult = withContext(ioDispatcher) {
+        try {
+            val snapshot = store.exportSnapshot()
+            if (snapshot.notes.isEmpty()) {
+                return@withContext BackupResult(false, "No personal notes to export.")
+            }
+            val lines = snapshot.notes.entries.sortedBy { it.key }.joinToString("\n") { (key, text) ->
+                val parts = key.split(":", limit = 2)
+                val type = parts.getOrElse(0) { "kanji" }
+                val id = parts.getOrElse(1) { key }
+                val cleanText = text.replace('\t', ' ').replace("\r\n", "\\n").replace("\n", "\\n")
+                "$type\t$id\t$cleanText"
+            }
+            output.use { it.write(lines.toByteArray(Charsets.UTF_8)) }
+            BackupResult(true, "Exported ${snapshot.notes.size} notes.")
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            BackupResult(false, error.message ?: "Could not export notes.")
+        }
+    }
+
+    suspend fun importNotesTsv(input: InputStream): BackupResult = withContext(ioDispatcher) {
+        try {
+            val raw = input.use { readBounded(it, MAX_BACKUP_BYTES) }.toString(Charsets.UTF_8)
+            var imported = 0
+            raw.lineSequence().forEach { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEach
+                val parts = trimmed.split('\t')
+                when {
+                    parts.size >= 3 -> {
+                        val type = if (parts[0].equals("word", ignoreCase = true)) ReviewType.WORD else ReviewType.KANJI
+                        val id = parts[1].trim()
+                        val text = parts.drop(2).joinToString("\t").replace("\\n", "\n").trim()
+                        if (id.isNotEmpty() && text.isNotEmpty()) {
+                            store.saveNote(type, id, text)
+                            imported += 1
+                        }
+                    }
+                    parts.size == 2 -> {
+                        val keyOrId = parts[0].trim()
+                        val text = parts[1].replace("\\n", "\n").trim()
+                        if (keyOrId.isNotEmpty() && text.isNotEmpty()) {
+                            val type = if (keyOrId.toLongOrNull() != null) ReviewType.WORD else ReviewType.KANJI
+                            store.saveNote(type, keyOrId, text)
+                            imported += 1
+                        }
+                    }
+                }
+            }
+            if (imported == 0) {
+                BackupResult(false, "No valid note lines found in file.")
+            } else {
+                BackupResult(true, "Imported $imported note${if (imported == 1) "" else "s"}.")
+            }
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            BackupResult(false, error.message ?: "Could not import notes.")
         }
     }
 
@@ -290,6 +416,40 @@ class BackupManager(
             speechRate = speechRate,
             brushStyle = dto.preferences.brushStyle,
             smartDistractors = dto.preferences.smartDistractors,
+            characterFont = runCatching { enumValue<CharacterFontStyle>(dto.preferences.characterFont) }
+                .getOrDefault(CharacterFontStyle.SERIF),
+            screenOrientation = runCatching { enumValue<ScreenOrientationMode>(dto.preferences.screenOrientation) }
+                .getOrDefault(ScreenOrientationMode.SYSTEM),
+            strokeAnimationSpeed = runCatching { enumValue<StrokeAnimationSpeed>(dto.preferences.strokeAnimationSpeed) }
+                .getOrDefault(StrokeAnimationSpeed.NORMAL),
+            autoplayStrokeAnimations = dto.preferences.autoplayStrokeAnimations,
+            keepScreenOn = dto.preferences.keepScreenOn,
+            removeTransitions = dto.preferences.removeTransitions,
+            removeStrokeTransitions = dto.preferences.removeStrokeTransitions,
+            showNotesInLists = dto.preferences.showNotesInLists,
+            drawingPadMaxDp = dto.preferences.drawingPadMaxDp.coerceIn(200, 500),
+            drawingPadGridLines = dto.preferences.drawingPadGridLines.coerceIn(0, 4),
+            largeExampleText = dto.preferences.largeExampleText,
+            colorblindSupport = dto.preferences.colorblindSupport,
+            leftHanded = dto.preferences.leftHanded,
+            showRomaji = dto.preferences.showRomaji,
+            simplifyReadings = dto.preferences.simplifyReadings,
+            simplifyMeanings = dto.preferences.simplifyMeanings,
+            disableVibrations = dto.preferences.disableVibrations,
+            dailyTargetMinutes = dto.preferences.dailyTargetMinutes.coerceIn(1, 240),
+            streakRequiresTarget = dto.preferences.streakRequiresTarget,
+            quizTimerSeconds = dto.preferences.quizTimerSeconds.coerceIn(0, 120),
+            maxSessionSize = dto.preferences.maxSessionSize.coerceIn(5, 200),
+            prioritizeNewKanji = dto.preferences.prioritizeNewKanji,
+            hideQuizReadingHints = dto.preferences.hideQuizReadingHints,
+            autoAdvanceQuiz = dto.preferences.autoAdvanceQuiz,
+            reminderRequireStreak = dto.preferences.reminderRequireStreak,
+            reminderUseStudyTarget = dto.preferences.reminderUseStudyTarget,
+            reminderCustomMessage = dto.preferences.reminderCustomMessage,
+            targetReachedNotification = dto.preferences.targetReachedNotification,
+            includeSettingsInBackup = dto.preferences.includeSettingsInBackup,
+            useUnderscoreBlank = dto.preferences.useUnderscoreBlank,
+            ignoreSystemReduceMotion = dto.preferences.ignoreSystemReduceMotion,
         )
         val notes = linkedMapOf<String, String>()
         dto.notes.forEach { (key, text) ->

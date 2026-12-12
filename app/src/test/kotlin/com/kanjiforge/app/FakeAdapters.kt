@@ -189,15 +189,57 @@ class FakeReferenceCatalog : ReferenceCatalog {
         return result
     }
 
-    override suspend fun searchWords(query: String, filters: WordFilter, offset: Int, limit: Int): PagedResult<WordSummary> {
-        val filtered = wordsById.values.filter { word ->
+    private fun filterWords(query: String, filters: WordFilter, savedWordIds: Set<Long>): List<WordSummary> {
+        val needle = query.trim()
+        return wordsById.values.filter { word ->
+            val matchesText = if (needle.isEmpty()) {
+                true
+            } else if (filters.exactMeaningOnly) {
+                word.glosses.any { it.contains(needle, ignoreCase = true) } ||
+                    word.translation.contains(needle, ignoreCase = true)
+            } else {
+                word.forms.any { it.contains(needle, ignoreCase = true) } ||
+                    word.readings.any { it.contains(needle, ignoreCase = true) } ||
+                    word.romaji.any { it.contains(needle, ignoreCase = true) } ||
+                    word.glosses.any { it.contains(needle, ignoreCase = true) } ||
+                    word.translation.contains(needle, ignoreCase = true)
+            }
             val matchesPos = filters.partOfSpeech?.matchesTags(word.tags) != false
             val matchesJlpt = filters.jlpt == null || word.jlpt == filters.jlpt
             val matchesCommon = !filters.commonOnly || word.common
-            matchesPos && matchesJlpt && matchesCommon
+            val matchesSaved = !filters.savedOnly || word.id in savedWordIds
+            val matchesTags = filters.tags.all { tag -> tag in word.tags }
+            matchesText && matchesPos && matchesJlpt && matchesCommon && matchesSaved && matchesTags
         }
+    }
+
+    override suspend fun searchWords(
+        query: String,
+        filters: WordFilter,
+        offset: Int,
+        limit: Int,
+        savedWordIds: Set<Long>,
+    ): PagedResult<WordSummary> {
+        val filtered = filterWords(query, filters, savedWordIds)
         val slice = filtered.drop(offset).take(limit + 1)
         return PagedResult(slice.take(limit), slice.size > limit)
+    }
+
+    override suspend fun countMatchingWords(
+        query: String,
+        filters: WordFilter,
+        savedWordIds: Set<Long>,
+        cap: Int,
+    ): Int = filterWords(query, filters, savedWordIds).size.coerceAtMost(cap)
+
+    override suspend fun countWordTags(): Map<String, Int> {
+        val counts = linkedMapOf<String, Int>()
+        wordsById.values.forEach { word ->
+            word.tags.forEach { tag ->
+                counts[tag] = (counts[tag] ?: 0) + 1
+            }
+        }
+        return counts
     }
 
     override suspend fun listJlptWordRefs(): Map<Int, List<Long>> {
@@ -502,6 +544,25 @@ class FakeStudyStore(
         _setItems.value = _setItems.value.filterNot { it.setId == setId }
     }
 
+    override suspend fun clearSessions() {
+        _sessions.value = emptyList()
+    }
+
+    override suspend fun clearNotes() {
+        _notes.value = emptyList()
+    }
+
+    override suspend fun resetAllProgress() {
+        _reviews.value = emptyList()
+        _sessions.value = emptyList()
+        _cardStates.value = emptyList()
+        _confusionPairs.value = emptyList()
+    }
+
+    override suspend fun resetPreferences() {
+        _preferences.value = StudyPreferences(recentActivityJson = _preferences.value.recentActivityJson)
+    }
+
     override suspend fun updatePreferences(transform: (StudyPreferences) -> StudyPreferences) {
         _preferences.value = transform(_preferences.value)
     }
@@ -564,6 +625,8 @@ class FakeStudyStore(
             }
         }
         _sessions.value = (_sessions.value + value.sessions).distinctBy { it.id }.sortedByDescending { it.finishedAt }.take(200)
-        _preferences.value = value.preferences
+        if (_preferences.value.includeSettingsInBackup) {
+            _preferences.value = value.preferences
+        }
     }
 }

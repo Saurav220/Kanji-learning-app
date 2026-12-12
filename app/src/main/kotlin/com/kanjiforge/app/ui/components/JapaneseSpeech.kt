@@ -15,11 +15,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 
@@ -38,8 +42,14 @@ object NoOpSpeechSpeaker : SpeechSpeaker {
 }
 
 val LocalSpeechSpeaker = staticCompositionLocalOf<SpeechSpeaker> { NoOpSpeechSpeaker }
+val LocalSpeechReady = staticCompositionLocalOf { false }
 
-class AndroidSpeechSpeaker(context: Context) : SpeechSpeaker {
+class AndroidSpeechSpeaker(
+    context: Context,
+    initScope: CoroutineScope? = null,
+    mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+) : SpeechSpeaker {
+    private val appContext = context.applicationContext
     private val _isReady = MutableStateFlow(false)
     override val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -50,7 +60,24 @@ class AndroidSpeechSpeaker(context: Context) : SpeechSpeaker {
     private var speechRate: Float = 1.0f
 
     init {
-        val created = TextToSpeech(context.applicationContext) { status ->
+        if (initScope == null) {
+            createEngine()
+        } else {
+            initScope.launch {
+                // Let Application.onCreate() and first-frame composition settle before binding TTS service.
+                delay(350L)
+                withContext(mainDispatcher) {
+                    createEngine()
+                }
+            }
+        }
+    }
+
+    private fun createEngine() {
+        synchronized(lock) {
+            if (closed || engine != null) return
+        }
+        val created = TextToSpeech(appContext) { status ->
             mainHandler.post { applyInitStatus(status) }
         }
         synchronized(lock) {
@@ -139,8 +166,8 @@ fun JapaneseSpeechButton(
     modifier: Modifier = Modifier,
     contentDescription: String = "Play Japanese audio",
     speaker: SpeechSpeaker = LocalSpeechSpeaker.current,
+    isReady: Boolean = LocalSpeechReady.current,
 ) {
-    val isReady by speaker.isReady.collectAsStateWithLifecycle()
     val haptics = rememberKanjiHaptics()
     val snackbarHostState = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()

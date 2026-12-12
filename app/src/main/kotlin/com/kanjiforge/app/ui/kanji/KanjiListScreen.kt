@@ -1,5 +1,9 @@
 package com.kanjiforge.app.ui.kanji
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,25 +44,33 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.data.reference.ReferenceCatalog
@@ -67,19 +80,24 @@ import com.kanjiforge.app.data.reference.model.RadicalSummary
 import com.kanjiforge.app.data.reference.model.StudyRatingFilter
 import com.kanjiforge.app.domain.HandwritingMatch
 import com.kanjiforge.app.domain.HandwritingRecognizer
+import com.kanjiforge.app.domain.RecentActivityEntry
+import com.kanjiforge.app.domain.RecentActivityKind
 import com.kanjiforge.app.domain.StrokePoint
 import com.kanjiforge.app.domain.StudyCatalog
 import com.kanjiforge.app.domain.displayLabel
 import com.kanjiforge.app.domain.gradeLabel
 import com.kanjiforge.app.ui.components.AutoLoadMoreEffect
+import com.kanjiforge.app.ui.components.CreateStudyDeckDialog
 import com.kanjiforge.app.ui.components.EmptyMessage
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.KanjiDrawingPad
 import com.kanjiforge.app.ui.components.KanjiGlyphBadge
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.KanjiListRow
+import com.kanjiforge.app.ui.components.LocalSnackbarHostState
 import com.kanjiforge.app.ui.components.ScreenHeading
 import com.kanjiforge.app.ui.components.SearchBarField
+import com.kanjiforge.app.ui.components.SearchModeTabsRow
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.search.PagedSearchState
 import com.kanjiforge.app.ui.search.PagedSearchViewModel
@@ -109,7 +127,7 @@ data class KanjiListUiState(
 
 class KanjiListViewModel(
     initialGrade: Int?,
-    studyCatalog: StudyCatalog,
+    private val studyCatalog: StudyCatalog,
     private val reference: ReferenceCatalog,
     initialRadical: Int? = null,
     initialSavedOnly: Boolean = false,
@@ -179,12 +197,33 @@ class KanjiListViewModel(
     fun clearHandwriting() {
         onHandwritingPathsChange(emptyList())
     }
+
+    suspend fun createDeckFromKanji(name: String, kanjiChars: List<String>): Result<String> = runCatching {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "Deck name cannot be empty." }
+        val distinctChars = kanjiChars.distinct()
+        val setId = studyCatalog.createCollectionWithKanji(trimmed, distinctChars)
+        studyCatalog.recordRecentActivity(
+            RecentActivityEntry(
+                id = "collection:$setId",
+                kind = RecentActivityKind.COLLECTION,
+                title = trimmed,
+                badge = "集",
+                itemCount = distinctChars.size,
+                setId = setId,
+            ),
+        )
+        setId
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KanjiListScreen(
     viewModel: KanjiListViewModel,
     onOpen: (Int) -> Unit,
+    onSwitchToWords: () -> Unit = {},
+    onOpenCreatedDeck: (String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val state = uiState.search
@@ -192,8 +231,16 @@ fun KanjiListScreen(
     val listState = rememberLazyListState()
     val haptics = rememberKanjiHaptics()
     val colors = KanjiForgeTheme.colors
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = LocalSnackbarHostState.current
     var showRadicalPicker by remember { mutableStateOf(false) }
     var showHandwritingSheet by remember { mutableStateOf(false) }
+    var selectedKanjiChars by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showCreateDeckDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.query, state.filter) {
+        selectedKanjiChars = emptySet()
+    }
 
     val filter = state.filter
     val selectedRadicals = filter.effectiveRadicals
@@ -252,6 +299,13 @@ fun KanjiListScreen(
                         )
                     }
                 }
+            }
+            item(key = "kanji-mode-tabs") {
+                SearchModeTabsRow(
+                    wordsSelected = false,
+                    onSelectWords = onSwitchToWords,
+                    onSelectKanji = {},
+                )
             }
             item(key = "kanji-primary-filters") {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -345,6 +399,57 @@ fun KanjiListScreen(
                 }
             }
 
+            if (state.items.isNotEmpty()) {
+                item(key = "kanji-select-all-bar") {
+                    val loadedChars = state.items.mapTo(linkedSetOf()) { it.character }
+                    val selectedCount = loadedChars.count { it in selectedKanjiChars }
+                    val allSelected = loadedChars.isNotEmpty() && selectedCount == loadedChars.size
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                haptics(KanjiHaptic.TICK)
+                                selectedKanjiChars = if (allSelected) emptySet() else loadedChars
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Checkbox(
+                            checked = allSelected,
+                            onCheckedChange = { checked ->
+                                haptics(KanjiHaptic.TICK)
+                                selectedKanjiChars = if (checked) loadedChars else emptySet()
+                            },
+                        )
+                        Text(
+                            text = if (selectedCount > 0) {
+                                "$selectedCount of ${state.items.size} selected"
+                            } else {
+                                "Select all (${state.items.size})"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (selectedCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (selectedCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (selectedKanjiChars.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    haptics(KanjiHaptic.TAP)
+                                    showCreateDeckDialog = true
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Text("CREATE DECK", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
             if (state.phase is SearchPhase.Loading) {
                 item(key = "kanji-loading") {
                     Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
@@ -368,16 +473,55 @@ fun KanjiListScreen(
                             item.grade?.let { grade -> add(gradeLabel(grade) to null) }
                             item.strokeCount?.let { strokes -> add("$strokes strokes" to null) }
                         }
-                        ForgeCard(
-                            onClick = { onOpen(item.code) },
-                            modifier = Modifier.weight(1f),
+                        val isSelected = item.character in selectedKanjiChars
+                        val inSelectionMode = selectedKanjiChars.isNotEmpty()
+                        val toggleKanji = {
+                            haptics(KanjiHaptic.TICK)
+                            selectedKanjiChars = if (isSelected) {
+                                selectedKanjiChars - item.character
+                            } else {
+                                selectedKanjiChars + item.character
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 0.75.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else colors.cardBorder.copy(alpha = 0.75f),
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    onClick = { if (inSelectionMode) toggleKanji() else onOpen(item.code) },
+                                    onLongClick = toggleKanji,
+                                ),
                         ) {
-                            KanjiListRow(
-                                character = item.character,
-                                title = item.meaning,
-                                subtitle = "",
-                                metaTags = metaTags,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.weight(1f)) {
+                                    KanjiListRow(
+                                        character = item.character,
+                                        title = item.meaning,
+                                        subtitle = "",
+                                        metaTags = metaTags,
+                                    )
+                                }
+                                if (inSelectionMode) {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { toggleKanji() },
+                                        modifier = Modifier.padding(end = 8.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                     if (row.size < columns) {
@@ -472,6 +616,47 @@ fun KanjiListScreen(
                 viewModel.onQueryChange(summary.character)
             },
             onDismiss = { showHandwritingSheet = false },
+        )
+    }
+
+    if (showCreateDeckDialog && selectedKanjiChars.isNotEmpty()) {
+        val orderedChars = remember(state.items, selectedKanjiChars) {
+            val fromVisible = state.items.map { it.character }.filter { it in selectedKanjiChars }
+            val extra = selectedKanjiChars.filter { it !in fromVisible }
+            fromVisible + extra
+        }
+        val suggestedName = remember(state.query, filter.jlpt) {
+            buildList {
+                filter.jlpt?.let { add("JLPT N$it") }
+                state.query.trim().takeIf(String::isNotEmpty)?.let { add(it) }
+            }.ifEmpty { listOf("Selected kanji") }.joinToString(" · ")
+        }
+        CreateStudyDeckDialog(
+            itemCountLabel = "${orderedChars.size} kanji selected",
+            suggestedName = suggestedName,
+            onCreate = { deckName ->
+                showCreateDeckDialog = false
+                scope.launch {
+                    viewModel.createDeckFromKanji(deckName, orderedChars)
+                        .onSuccess { setId ->
+                            haptics(KanjiHaptic.CONFIRM)
+                            selectedKanjiChars = emptySet()
+                            snackbarHostState?.showSnackbar(
+                                "Deck \"$deckName\" created.",
+                                duration = SnackbarDuration.Short,
+                            )
+                            onOpenCreatedDeck(setId)
+                        }
+                        .onFailure { err ->
+                            haptics(KanjiHaptic.REJECT)
+                            snackbarHostState?.showSnackbar(
+                                err.message ?: "Could not create deck.",
+                                duration = SnackbarDuration.Short,
+                            )
+                        }
+                }
+            },
+            onDismiss = { showCreateDeckDialog = false },
         )
     }
 }
@@ -690,7 +875,11 @@ private fun HandwritingSearchSheet(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(state.matches, key = { it.summary.code }) { match ->
+                    items(
+                        items = state.matches,
+                        key = { it.summary.code },
+                        contentType = { "handwriting-match" },
+                    ) { match ->
                         ForgeCard(
                             onClick = { onPickKanji(match.summary) },
                             shape = RoundedCornerShape(12.dp),

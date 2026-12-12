@@ -2,7 +2,6 @@ package com.kanjiforge.app.ui.study
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -62,11 +62,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,6 +94,7 @@ import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.ModeIconBadge
 import com.kanjiforge.app.ui.components.ScreenHeading
 import com.kanjiforge.app.ui.components.SectionLabel
+import com.kanjiforge.app.ui.components.SpeechBubbleTail
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlinx.coroutines.flow.SharingStarted
@@ -309,7 +310,6 @@ fun StudyLevelsScreen(
 @Composable
 fun StudySetsScreen(
     viewModel: StudySetsViewModel,
-    @Suppress("UNUSED_PARAMETER") defaultQuizFocus: QuizPrompt,
     onOpenKanji: (Int) -> Unit = {},
     onOpenReading: () -> Unit = {},
     onStartSet: (SessionMode, QuizPrompt?, offset: Int, batchSize: Int, cramMode: Boolean) -> Unit,
@@ -444,6 +444,7 @@ fun StudySetsScreen(
                     items(
                         items = activePreview.kanjiItems,
                         key = { it.code },
+                        contentType = { "preview-kanji" },
                     ) { kanji ->
                         ForgeCard(
                             onClick = {
@@ -641,12 +642,10 @@ private fun SetStudyMenuRow(
 }
 
 private val quizFocusPickerPrompts = listOf(
+    QuizPrompt.INFO_TO_KANJI,
     QuizPrompt.MEANING,
     QuizPrompt.READING,
-    QuizPrompt.WORD,
-    QuizPrompt.SENTENCE,
-    QuizPrompt.MIXED,
-    QuizPrompt.LISTENING,
+    QuizPrompt.EXAMPLE_TO_KANJI,
 )
 
 @Composable
@@ -655,75 +654,87 @@ fun QuizFocusPickerDialog(
     onSelectFocus: (QuizPrompt) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = KanjiForgeTheme.colors
     val haptics = rememberKanjiHaptics()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(10.dp),
         title = {
-            Row(
+            Text(
+                text = "Select quiz type",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Choose quiz focus",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = {
-                    haptics(KanjiHaptic.TAP)
-                    onDismiss()
-                }) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Close")
-                }
-            }
+            )
         },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                quizFocusPickerPrompts.forEach { prompt ->
-                    val isCurrent = prompt == currentFocus
-                    ForgeCard(
-                        onClick = {
-                            haptics(KanjiHaptic.TAP)
-                            onSelectFocus(prompt)
-                        },
-                        containerColor = if (isCurrent) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        borderColor = if (isCurrent) MaterialTheme.colorScheme.primary else colors.cardBorder,
-                        shape = RoundedCornerShape(12.dp),
+            Column(modifier = Modifier.fillMaxWidth()) {
+                quizFocusPickerPrompts.forEachIndexed { index, prompt ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.RadioButton) {
+                                haptics(KanjiHaptic.TAP)
+                                onSelectFocus(prompt)
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                prompt.displayLabel(),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f, fill = false),
+                                text = prompt.displayLabel(),
+                                fontSize = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            if (isCurrent) {
-                                MetaPill(
-                                    text = "Last used",
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
+                            Text(
+                                text = prompt.description(),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
+                        RadioButton(
+                            selected = prompt == currentFocus,
+                            onClick = null,
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = MaterialTheme.colorScheme.secondary,
+                                unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        )
+                    }
+                    if (index < quizFocusPickerPrompts.lastIndex) {
+                        HorizontalDivider(
+                            thickness = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
                     }
                 }
             }
         },
-        confirmButton = {},
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    haptics(KanjiHaptic.TAP)
+                    onDismiss()
+                },
+            ) {
+                Text(
+                    text = "CLOSE",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        },
     )
 }
 
@@ -953,15 +964,12 @@ private fun StudySetListRow(
             contentAlignment = Alignment.CenterStart,
         ) {
             if (isActiveSet) {
-                Canvas(modifier = Modifier.size(width = 7.dp, height = 10.dp)) {
-                    val path = Path().apply {
-                        moveTo(0f, 0f)
-                        lineTo(size.width, size.height / 2f)
-                        lineTo(0f, size.height)
-                        close()
-                    }
-                    drawPath(path = path, color = caretColor)
-                }
+                SpeechBubbleTail(
+                    color = caretColor,
+                    width = 7.dp,
+                    height = 10.dp,
+                    pointLeft = false,
+                )
             }
         }
         Box(

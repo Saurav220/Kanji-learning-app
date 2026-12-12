@@ -6,6 +6,7 @@ import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,61 +60,16 @@ class NavigationChromeTest {
     }
 
     @Test
-    fun hybridBottomNavShowsOnlyOnTopLevelRoutesAndMapsCoreTabs() {
-        val topLevelRoutes = listOf(
-            AppRouteKey.TODAY,
-            AppRouteKey.STUDY_SEQUENCES,
-            AppRouteKey.KANJI_LIST,
-            AppRouteKey.WORD_LIST,
-            AppRouteKey.COLLECTIONS,
-            AppRouteKey.KANA_LIBRARY,
-            AppRouteKey.RADICALS_LIBRARY,
-            AppRouteKey.OUTLIER_LIBRARY,
-            AppRouteKey.TEXT_ANALYZER,
-            AppRouteKey.SENTENCE_READER,
-            AppRouteKey.KANJI_WALL,
-            AppRouteKey.PROGRESS,
-            AppRouteKey.SETTINGS,
-        )
-        topLevelRoutes.forEach { key ->
-            assertTrue("Expected bottom nav on $key", resolveChrome(key).showBottomNav)
+    fun allRoutesResolveTopBarAndDrawerSelectionCleanly() {
+        AppRouteKey.entries.forEach { key ->
+            val chrome = resolveChrome(key)
+            assertTrue("Expected non-blank title for $key", chrome.title.isNotBlank())
+            assertNotNull(drawerSelectionFor(key))
         }
-
-        val childRoutes = listOf(
-            AppRouteKey.KANJI_DETAIL,
-            AppRouteKey.WORD_DETAIL,
-            AppRouteKey.WORD_SETS,
-            AppRouteKey.WORD_QUIZ,
-            AppRouteKey.STUDY_LEVELS,
-            AppRouteKey.STUDY_SETS,
-            AppRouteKey.STUDY_SESSION,
-            AppRouteKey.COLLECTION_DETAIL,
-            AppRouteKey.KANA_PRACTICE,
-            AppRouteKey.AUDIO_COMMUTE,
-        )
-        childRoutes.forEach { key ->
-            assertFalse("Expected no bottom nav on $key", resolveChrome(key).showBottomNav)
-        }
-
-        assertEquals(4, primaryTabDestinations.size)
-        assertEquals(AppRouteKey.TODAY, primaryTabSelectionFor(AppRouteKey.TODAY))
-        assertEquals(AppRouteKey.STUDY_SEQUENCES, primaryTabSelectionFor(AppRouteKey.STUDY_SEQUENCES))
-        assertEquals(AppRouteKey.STUDY_SEQUENCES, primaryTabSelectionFor(AppRouteKey.STUDY_LEVELS))
-        assertEquals(AppRouteKey.STUDY_SEQUENCES, primaryTabSelectionFor(AppRouteKey.STUDY_SETS))
-        assertEquals(AppRouteKey.STUDY_SEQUENCES, primaryTabSelectionFor(AppRouteKey.STUDY_SESSION))
-        assertEquals(AppRouteKey.KANJI_LIST, primaryTabSelectionFor(AppRouteKey.KANJI_LIST))
-        assertEquals(AppRouteKey.KANJI_LIST, primaryTabSelectionFor(AppRouteKey.KANJI_DETAIL))
-        assertEquals(AppRouteKey.WORD_LIST, primaryTabSelectionFor(AppRouteKey.WORD_LIST))
-        assertEquals(AppRouteKey.WORD_LIST, primaryTabSelectionFor(AppRouteKey.WORD_DETAIL))
-        assertEquals(AppRouteKey.WORD_LIST, primaryTabSelectionFor(AppRouteKey.WORD_SETS))
-        assertEquals(AppRouteKey.WORD_LIST, primaryTabSelectionFor(AppRouteKey.WORD_QUIZ))
-
-        assertNull(primaryTabSelectionFor(AppRouteKey.KANA_LIBRARY))
-        assertNull(primaryTabSelectionFor(AppRouteKey.RADICALS_LIBRARY))
-        assertNull(primaryTabSelectionFor(AppRouteKey.OUTLIER_LIBRARY))
-        assertNull(primaryTabSelectionFor(AppRouteKey.COLLECTIONS))
-        assertNull(primaryTabSelectionFor(AppRouteKey.COLLECTION_DETAIL))
-        assertNull(primaryTabSelectionFor(AppRouteKey.PROGRESS))
-        assertNull(primaryTabSelectionFor(AppRouteKey.SETTINGS))
+        assertEquals(AppRouteKey.KANJI_LIST, drawerSelectionFor(AppRouteKey.KANJI_DETAIL))
+        assertEquals(AppRouteKey.WORD_LIST, drawerSelectionFor(AppRouteKey.WORD_DETAIL))
+        assertEquals(AppRouteKey.WORD_LIST, drawerSelectionFor(AppRouteKey.WORD_SETS))
+        assertEquals(AppRouteKey.WORD_LIST, drawerSelectionFor(AppRouteKey.WORD_QUIZ))
+        assertEquals(AppRouteKey.TODAY, drawerSelectionFor(AppRouteKey.AUDIO_COMMUTE))
     }
 }

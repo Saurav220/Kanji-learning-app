@@ -54,7 +54,17 @@ interface ReferenceCatalog : AutoCloseable {
         filters: WordFilter = WordFilter(),
         offset: Int = 0,
         limit: Int = 50,
+        savedWordIds: Set<Long> = emptySet(),
     ): PagedResult<WordSummary>
+
+    suspend fun countMatchingWords(
+        query: String,
+        filters: WordFilter = WordFilter(),
+        savedWordIds: Set<Long> = emptySet(),
+        cap: Int = 1001,
+    ): Int
+
+    suspend fun countWordTags(): Map<String, Int>
 
     suspend fun listJlptWordRefs(): Map<Int, List<Long>>
     suspend fun listJlptWords(level: Int, offset: Int = 0, limit: Int = 5000): List<WordSummary>
@@ -64,6 +74,7 @@ interface ReferenceCatalog : AutoCloseable {
 
     suspend fun listKana(): List<KanaSummary>
     suspend fun listAllRadicals(): List<RadicalSummary>
+    suspend fun countRadicals(): Int = listAllRadicals().size
     suspend fun searchOutlier(query: String, offset: Int = 0, limit: Int = 50): PagedResult<OutlierSummary>
     suspend fun listAllOutlierCharacters(): List<OutlierCharacterSummary>
 

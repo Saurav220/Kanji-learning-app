@@ -186,4 +186,90 @@ class GuidedStudyMetricsTest {
         assertEquals("1時間", GuidedStudyMetrics.formatJapaneseStudyDuration(3_600_000L))
         assertEquals("2時間15分", GuidedStudyMetrics.formatJapaneseStudyDuration((2 * 60 + 15) * 60_000L))
     }
+
+    @Test
+    fun recentActivityCodecAndSubtitleFormatWorkAcrossDaysAndAccumulate() {
+        val zone = ZoneOffset.UTC
+        val today = LocalDate.of(2026, 12, 12)
+        val todayMs = today.atStartOfDay(zone).plusHours(8).toInstant().toEpochMilli()
+        val yesterdayMs = today.minusDays(1).atStartOfDay(zone).plusHours(8).toInstant().toEpochMilli()
+
+        assertEquals("0秒 - No history", GuidedStudyMetrics.formatRecentActivitySubtitle(0L, 0L, today, zone))
+        assertEquals("7秒 - Today", GuidedStudyMetrics.formatRecentActivitySubtitle(7_500L, todayMs, today, zone))
+        assertEquals("1分 - Yesterday", GuidedStudyMetrics.formatRecentActivitySubtitle(65_000L, yesterdayMs, today, zone))
+
+        val initial = listOf(
+            RecentActivityEntry("radicals", RecentActivityKind.RADICALS, "Radicals", "部", 265, 7_000L, yesterdayMs),
+            RecentActivityEntry("deck:JLPT:5", RecentActivityKind.STUDY_DECK, "Beginner", "N5", 103, 18_000L, todayMs - 10_000L, "JLPT", 5),
+        )
+        val merged = RecentActivityCodec.mergeActivity(
+            existing = initial,
+            entry = RecentActivityEntry("radicals", RecentActivityKind.RADICALS, "Radicals", "部", 265),
+            addedStudyMillis = 5_000L,
+            nowMillis = todayMs,
+        )
+        val roundTripped = RecentActivityCodec.decode(RecentActivityCodec.encode(merged))
+        assertEquals(2, roundTripped.size)
+        assertEquals("radicals", roundTripped.first().id)
+        assertEquals(12_000L, roundTripped.first().totalStudyMillis)
+        assertEquals("JLPT", roundTripped[1].familyName)
+        assertEquals(5, roundTripped[1].level)
+    }
+
+    @Test
+    fun computeStreakMapBuilds28DaysPreservesYesterdayStreakAndFormatsSummary() {
+        val zone = ZoneOffset.UTC
+        val today = LocalDate.of(2026, 12, 12)
+        val yesterdayMs = today.minusDays(1).atStartOfDay(zone).plusHours(9).toInstant().toEpochMilli()
+
+        val empty = GuidedStudyMetrics.computeStreakMap(emptyList(), emptyList(), today, zone)
+        assertEquals(0, empty.currentStreakDays)
+        assertEquals("—", empty.lastStudiedLabel)
+        assertEquals(28, empty.days.size)
+        assertEquals(today, empty.days.last().date)
+        assertEquals("No study history", GuidedStudyMetrics.formatStreakDaySummary(empty.days.last()))
+
+        val yesterdayActive = GuidedStudyMetrics.computeStreakMap(
+            reviews = listOf(review("日").copy(lastReviewedAt = yesterdayMs)),
+            sessions = listOf(SessionRecord("s-y", SessionMode.CARDS, yesterdayMs, yesterdayMs + 12_000L, total = 5, correct = 5)),
+            today = today,
+            zone = zone,
+        )
+        assertEquals(1, yesterdayActive.currentStreakDays)
+        assertEquals("昨日", yesterdayActive.lastStudiedLabel)
+        val yesterdayEntry = yesterdayActive.days[yesterdayActive.days.lastIndex - 1]
+        assertTrue(yesterdayEntry.hasActivity)
+        assertEquals("5 studied · 12秒", GuidedStudyMetrics.formatStreakDaySummary(yesterdayEntry))
+    }
+
+    @Test
+    fun computeStreakMapRespectsMinStudyMillisPerDayWhenTargetRequired() {
+        val zone = ZoneOffset.UTC
+        val today = LocalDate.of(2026, 12, 12)
+        val todayMs = today.atStartOfDay(zone).plusHours(10).toInstant().toEpochMilli()
+        val yesterdayMs = today.minusDays(1).atStartOfDay(zone).plusHours(10).toInstant().toEpochMilli()
+
+        // Today has only 3 min (< 10 min target), yesterday met 10 min target
+        val sessions = listOf(
+            SessionRecord("s-y", SessionMode.CARDS, yesterdayMs, yesterdayMs + 600_000L, total = 8, correct = 8),
+            SessionRecord("s-t", SessionMode.CARDS, todayMs, todayMs + 180_000L, total = 4, correct = 4),
+        )
+        val unfiltered = GuidedStudyMetrics.computeStreakMap(
+            reviews = emptyList(),
+            sessions = sessions,
+            today = today,
+            zone = zone,
+        )
+        assertEquals(2, unfiltered.currentStreakDays)
+
+        val targetRequired = GuidedStudyMetrics.computeStreakMap(
+            reviews = emptyList(),
+            sessions = sessions,
+            today = today,
+            zone = zone,
+            minStudyMillisPerDay = 600_000L,
+        )
+        assertEquals(1, targetRequired.currentStreakDays)
+        assertEquals("昨日", targetRequired.lastStudiedLabel)
+    }
 }

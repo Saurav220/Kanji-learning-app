@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,15 +44,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.displayLabel
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
@@ -77,13 +80,12 @@ fun ForgeCard(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     borderColor: Color = KanjiForgeTheme.colors.cardBorder,
     shape: Shape = RoundedCornerShape(14.dp),
-    @Suppress("UNUSED_PARAMETER") ambientGlow: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val haptics = rememberKanjiHaptics()
     val border = BorderStroke(0.75.dp, borderColor.copy(alpha = 0.75f))
 
     if (onClick != null) {
+        val haptics = rememberKanjiHaptics()
         Card(
             onClick = {
                 haptics(KanjiHaptic.TAP)
@@ -110,6 +112,9 @@ fun ForgeCard(
     }
 }
 
+private val KANJI_FRAME_SHAPE = RoundedCornerShape(16.dp)
+private val KANJI_FRAME_DASH = PathEffect.dashPathEffect(floatArrayOf(5f, 7f), 0f)
+
 @Composable
 fun RecessedKanjiFrame(
     character: String,
@@ -117,28 +122,28 @@ fun RecessedKanjiFrame(
     size: Dp = 160.dp,
     glyphSize: TextUnit = 80.sp,
     glyphColor: Color = MaterialTheme.colorScheme.onSurface,
-    @Suppress("UNUSED_PARAMETER") bottomLeftLabel: String? = null,
-    @Suppress("UNUSED_PARAMETER") bottomRightLabel: String? = null,
 ) {
-    val colors = KanjiForgeTheme.colors
-    val gridColor = colors.cardBorder
-    val shape = RoundedCornerShape(16.dp)
+    val gridColor = KanjiForgeTheme.colors.cardBorder
 
     Box(
         modifier = modifier
             .size(size)
-            .clip(shape)
+            .clip(KANJI_FRAME_SHAPE)
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            .border(0.75.dp, colors.cardBorder.copy(alpha = 0.85f), shape),
+            .border(0.75.dp, gridColor.copy(alpha = 0.85f), KANJI_FRAME_SHAPE)
+            .drawWithCache {
+                val strokeColor = gridColor.copy(alpha = 0.65f)
+                val halfW = this.size.width / 2f
+                val halfH = this.size.height / 2f
+                val maxW = this.size.width
+                val maxH = this.size.height
+                onDrawBehind {
+                    drawLine(strokeColor, Offset(halfW, 0f), Offset(halfW, maxH), 0.75f, pathEffect = KANJI_FRAME_DASH)
+                    drawLine(strokeColor, Offset(0f, halfH), Offset(maxW, halfH), 0.75f, pathEffect = KANJI_FRAME_DASH)
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val dash = PathEffect.dashPathEffect(floatArrayOf(5f, 7f), 0f)
-            val w = this.size.width
-            val h = this.size.height
-            drawLine(gridColor.copy(alpha = 0.65f), Offset(w / 2f, 0f), Offset(w / 2f, h), 0.75f, pathEffect = dash)
-            drawLine(gridColor.copy(alpha = 0.65f), Offset(0f, h / 2f), Offset(w, h / 2f), 0.75f, pathEffect = dash)
-        }
         Text(
             text = character,
             fontFamily = FontFamily.Serif,
@@ -825,6 +830,109 @@ fun PersonalNoteCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun SpeechBubbleTail(
+    color: Color,
+    modifier: Modifier = Modifier,
+    width: Dp = 8.dp,
+    height: Dp = 14.dp,
+    pointLeft: Boolean = true,
+) {
+    Spacer(
+        modifier = modifier
+            .size(width = width, height = height)
+            .drawWithCache {
+                val path = Path().apply {
+                    if (pointLeft) {
+                        moveTo(size.width, 0f)
+                        lineTo(0f, size.height / 2f)
+                        lineTo(size.width, size.height)
+                    } else {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, size.height / 2f)
+                        lineTo(0f, size.height)
+                    }
+                    close()
+                }
+                onDrawBehind {
+                    drawPath(path = path, color = color)
+                }
+            },
+    )
+}
+
+@Composable
+fun CreateStudyDeckDialog(
+    itemCountLabel: String,
+    suggestedName: String,
+    onCreate: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = KanjiForgeTheme.colors
+    val haptics = rememberKanjiHaptics()
+    var name by remember(suggestedName) { mutableStateOf(suggestedName) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Create study deck",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = itemCountLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(thickness = 0.75.dp, color = colors.dockBorder.copy(alpha = 0.65f))
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        label = { Text("Deck name") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                HorizontalDivider(thickness = 0.75.dp, color = colors.dockBorder.copy(alpha = 0.65f))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("CANCEL", fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(
+                        onClick = {
+                            if (name.isNotBlank()) {
+                                haptics(KanjiHaptic.CONFIRM)
+                                onCreate(name.trim())
+                            }
+                        },
+                        enabled = name.isNotBlank(),
+                    ) {
+                        Text("CREATE", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }

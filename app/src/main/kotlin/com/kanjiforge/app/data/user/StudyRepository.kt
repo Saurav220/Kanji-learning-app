@@ -14,6 +14,7 @@ import androidx.room.withTransaction
 import com.kanjiforge.app.domain.BackupPayload
 import com.kanjiforge.app.domain.CardDirection
 import com.kanjiforge.app.domain.CardState
+import com.kanjiforge.app.domain.CharacterFontStyle
 import com.kanjiforge.app.domain.ConfusionPair
 import com.kanjiforge.app.domain.FavoriteRecord
 import com.kanjiforge.app.domain.QuizPrompt
@@ -21,8 +22,10 @@ import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.ReviewRecord
 import com.kanjiforge.app.domain.ReviewScheduler
 import com.kanjiforge.app.domain.ReviewType
+import com.kanjiforge.app.domain.ScreenOrientationMode
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionRecord
+import com.kanjiforge.app.domain.StrokeAnimationSpeed
 import com.kanjiforge.app.domain.StudyPreferences
 import com.kanjiforge.app.domain.StudySet
 import com.kanjiforge.app.domain.StudySetMember
@@ -34,6 +37,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.time.Clock
 import java.util.UUID
 
@@ -66,6 +72,48 @@ class StudyRepository(
     private val smartDistractorsKey = booleanPreferencesKey("smart_distractors")
     private val vacationModeKey = booleanPreferencesKey("vacation_mode")
     private val vacationStartedAtKey = longPreferencesKey("vacation_started_at")
+    private val recentActivityKey = stringPreferencesKey("recent_activity_json")
+    private val extendedPrefsKey = stringPreferencesKey("extended_preferences_json")
+
+    @Serializable
+    private data class ExtendedPreferencesDto(
+        val characterFont: String = CharacterFontStyle.SERIF.name,
+        val screenOrientation: String = ScreenOrientationMode.SYSTEM.name,
+        val strokeAnimationSpeed: String = StrokeAnimationSpeed.NORMAL.name,
+        val autoplayStrokeAnimations: Boolean = false,
+        val keepScreenOn: Boolean = false,
+        val removeTransitions: Boolean = false,
+        val removeStrokeTransitions: Boolean = false,
+        val showNotesInLists: Boolean = true,
+        val drawingPadMaxDp: Int = 300,
+        val drawingPadGridLines: Int = 2,
+        val largeExampleText: Boolean = false,
+        val colorblindSupport: Boolean = false,
+        val leftHanded: Boolean = false,
+        val showRomaji: Boolean = true,
+        val simplifyReadings: Boolean = false,
+        val simplifyMeanings: Boolean = false,
+        val disableVibrations: Boolean = false,
+        val dailyTargetMinutes: Int = 10,
+        val streakRequiresTarget: Boolean = false,
+        val quizTimerSeconds: Int = 0,
+        val maxSessionSize: Int = 20,
+        val prioritizeNewKanji: Boolean = false,
+        val hideQuizReadingHints: Boolean = false,
+        val autoAdvanceQuiz: Boolean = true,
+        val reminderRequireStreak: Boolean = false,
+        val reminderUseStudyTarget: Boolean = false,
+        val reminderCustomMessage: String = "",
+        val targetReachedNotification: Boolean = false,
+        val includeSettingsInBackup: Boolean = true,
+        val useUnderscoreBlank: Boolean = false,
+        val ignoreSystemReduceMotion: Boolean = false,
+    )
+
+    private val extendedJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     override val preferences: Flow<StudyPreferences> = context.studyPreferences.data.map(::readPreferences)
 
@@ -338,6 +386,31 @@ class StudyRepository(
         dao.deleteSet(setId)
     }
 
+    override suspend fun clearSessions() {
+        dao.clearSessions()
+        onDataChanged()
+    }
+
+    override suspend fun clearNotes() {
+        dao.clearNotes()
+    }
+
+    override suspend fun resetAllProgress() {
+        database.withTransaction {
+            dao.clearReviews()
+            dao.clearSessions()
+            dao.clearCardStates()
+            dao.clearConfusionPairs()
+        }
+        onDataChanged()
+    }
+
+    override suspend fun resetPreferences() {
+        updatePreferences { current ->
+            StudyPreferences(recentActivityJson = current.recentActivityJson)
+        }
+    }
+
     override suspend fun updatePreferences(transform: (StudyPreferences) -> StudyPreferences) {
         context.studyPreferences.edit { settings ->
             val updated = transform(readPreferences(settings))
@@ -361,6 +434,42 @@ class StudyRepository(
             settings[smartDistractorsKey] = updated.smartDistractors
             settings[vacationModeKey] = updated.vacationMode
             settings[vacationStartedAtKey] = updated.vacationStartedAt.coerceAtLeast(0L)
+            settings[recentActivityKey] = updated.recentActivityJson
+            settings[extendedPrefsKey] = extendedJson.encodeToString(
+                ExtendedPreferencesDto(
+                    characterFont = updated.characterFont.name,
+                    screenOrientation = updated.screenOrientation.name,
+                    strokeAnimationSpeed = updated.strokeAnimationSpeed.name,
+                    autoplayStrokeAnimations = updated.autoplayStrokeAnimations,
+                    keepScreenOn = updated.keepScreenOn,
+                    removeTransitions = updated.removeTransitions,
+                    removeStrokeTransitions = updated.removeStrokeTransitions,
+                    showNotesInLists = updated.showNotesInLists,
+                    drawingPadMaxDp = updated.drawingPadMaxDp.coerceIn(200, 500),
+                    drawingPadGridLines = updated.drawingPadGridLines.coerceIn(0, 4),
+                    largeExampleText = updated.largeExampleText,
+                    colorblindSupport = updated.colorblindSupport,
+                    leftHanded = updated.leftHanded,
+                    showRomaji = updated.showRomaji,
+                    simplifyReadings = updated.simplifyReadings,
+                    simplifyMeanings = updated.simplifyMeanings,
+                    disableVibrations = updated.disableVibrations,
+                    dailyTargetMinutes = updated.dailyTargetMinutes.coerceIn(1, 240),
+                    streakRequiresTarget = updated.streakRequiresTarget,
+                    quizTimerSeconds = updated.quizTimerSeconds.coerceIn(0, 120),
+                    maxSessionSize = updated.maxSessionSize.coerceIn(5, 200),
+                    prioritizeNewKanji = updated.prioritizeNewKanji,
+                    hideQuizReadingHints = updated.hideQuizReadingHints,
+                    autoAdvanceQuiz = updated.autoAdvanceQuiz,
+                    reminderRequireStreak = updated.reminderRequireStreak,
+                    reminderUseStudyTarget = updated.reminderUseStudyTarget,
+                    reminderCustomMessage = updated.reminderCustomMessage.take(140),
+                    targetReachedNotification = updated.targetReachedNotification,
+                    includeSettingsInBackup = updated.includeSettingsInBackup,
+                    useUnderscoreBlank = updated.useUnderscoreBlank,
+                    ignoreSystemReduceMotion = updated.ignoreSystemReduceMotion,
+                ),
+            )
         }
     }
 
@@ -462,7 +571,10 @@ class StudyRepository(
             dao.clearSessions()
             sessionRows.forEach { dao.insertSession(it.toEntity()) }
         }
-        updatePreferences { value.preferences }
+        val shouldMergePrefs = preferences.first().includeSettingsInBackup
+        if (shouldMergePrefs) {
+            updatePreferences { value.preferences }
+        }
         onDataChanged()
     }
 
@@ -471,6 +583,9 @@ class StudyRepository(
         val savedTheme = values[themeModeKey]?.let { raw ->
             runCatching { ThemeMode.valueOf(raw) }.getOrNull()
         } ?: if (amoled) ThemeMode.AMOLED else ThemeMode.DARK
+        val ext = values[extendedPrefsKey]?.let { raw ->
+            runCatching { extendedJson.decodeFromString<ExtendedPreferencesDto>(raw) }.getOrNull()
+        } ?: ExtendedPreferencesDto()
         return StudyPreferences(
             dailyNew = if (values[dailyNewDefaultMigrationKey] == true) {
                 values[dailyNewKey]?.coerceIn(1, 100) ?: 100
@@ -499,6 +614,38 @@ class StudyRepository(
             smartDistractors = values[smartDistractorsKey] ?: true,
             vacationMode = values[vacationModeKey] ?: false,
             vacationStartedAt = (values[vacationStartedAtKey] ?: 0L).coerceAtLeast(0L),
+            recentActivityJson = values[recentActivityKey] ?: "",
+            characterFont = runCatching { CharacterFontStyle.valueOf(ext.characterFont) }.getOrDefault(CharacterFontStyle.SERIF),
+            screenOrientation = runCatching { ScreenOrientationMode.valueOf(ext.screenOrientation) }.getOrDefault(ScreenOrientationMode.SYSTEM),
+            strokeAnimationSpeed = runCatching { StrokeAnimationSpeed.valueOf(ext.strokeAnimationSpeed) }.getOrDefault(StrokeAnimationSpeed.NORMAL),
+            autoplayStrokeAnimations = ext.autoplayStrokeAnimations,
+            keepScreenOn = ext.keepScreenOn,
+            removeTransitions = ext.removeTransitions,
+            removeStrokeTransitions = ext.removeStrokeTransitions,
+            showNotesInLists = ext.showNotesInLists,
+            drawingPadMaxDp = ext.drawingPadMaxDp.coerceIn(200, 500),
+            drawingPadGridLines = ext.drawingPadGridLines.coerceIn(0, 4),
+            largeExampleText = ext.largeExampleText,
+            colorblindSupport = ext.colorblindSupport,
+            leftHanded = ext.leftHanded,
+            showRomaji = ext.showRomaji,
+            simplifyReadings = ext.simplifyReadings,
+            simplifyMeanings = ext.simplifyMeanings,
+            disableVibrations = ext.disableVibrations,
+            dailyTargetMinutes = ext.dailyTargetMinutes.coerceIn(1, 240),
+            streakRequiresTarget = ext.streakRequiresTarget,
+            quizTimerSeconds = ext.quizTimerSeconds.coerceIn(0, 120),
+            maxSessionSize = ext.maxSessionSize.coerceIn(5, 200),
+            prioritizeNewKanji = ext.prioritizeNewKanji,
+            hideQuizReadingHints = ext.hideQuizReadingHints,
+            autoAdvanceQuiz = ext.autoAdvanceQuiz,
+            reminderRequireStreak = ext.reminderRequireStreak,
+            reminderUseStudyTarget = ext.reminderUseStudyTarget,
+            reminderCustomMessage = ext.reminderCustomMessage,
+            targetReachedNotification = ext.targetReachedNotification,
+            includeSettingsInBackup = ext.includeSettingsInBackup,
+            useUnderscoreBlank = ext.useUnderscoreBlank,
+            ignoreSystemReduceMotion = ext.ignoreSystemReduceMotion,
         )
     }
 

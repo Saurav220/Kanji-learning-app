@@ -107,10 +107,12 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 enum class KanaPracticeMode {
+    FLASHCARDS,
     QUIZ,
     WRITING;
 
     fun displayLabel(): String = when (this) {
+        FLASHCARDS -> "Kana flashcards"
         QUIZ -> "Kana quiz"
         WRITING -> "Write kana"
     }
@@ -118,6 +120,8 @@ enum class KanaPracticeMode {
 
 data class KanaPracticeCardState(
     val kana: KanaSummary,
+    val counterpart: String? = null,
+    val revealed: Boolean = false,
     val options: List<String> = emptyList(),
     val correctAnswer: String = kana.reading,
     val selectedAnswer: String? = null,
@@ -153,12 +157,14 @@ class KanaPracticeController(
     private val mode: KanaPracticeMode,
     private val includeDakuten: Boolean = false,
     private val batchSize: Int = 10,
+    private val selectedCharacters: Set<String> = emptySet(),
     private val catalog: ReferenceCatalog,
     private val store: StudyStore,
     private val clock: Clock = Clock.systemDefaultZone(),
     private val randomSeed: Long = clock.millis(),
     private val scope: CoroutineScope,
     private val saveScope: CoroutineScope = scope,
+    private val onSessionSaved: (Long) -> Unit = {},
 ) {
     private val _state = MutableStateFlow<KanaPracticeUiState>(KanaPracticeUiState.Loading)
     val state: StateFlow<KanaPracticeUiState> = _state.asStateFlow()
@@ -168,6 +174,7 @@ class KanaPracticeController(
     private val finishMutex = Mutex()
 
     private var pool: List<KanaSummary> = emptyList()
+    private var counterpartsByKey: Map<Pair<String, Boolean>, String> = emptyMap()
     private var queue: MutableList<KanaSummary> = mutableListOf()
     private var currentIndex = 0
     private var answeredCount = 0
@@ -187,21 +194,34 @@ class KanaPracticeController(
         scope.launch {
             try {
                 val prefs = store.preferences.first()
-                val all = catalog.listKana()
-                    .filter { item ->
-                        !item.archaic &&
-                            item.character.isNotBlank() &&
-                            item.reading.isNotBlank() &&
-                            (includeDakuten || !item.diacritic) &&
-                            when (scriptFilter) {
-                                KanaScriptFilter.ALL -> true
-                                KanaScriptFilter.HIRAGANA -> !item.katakana
-                                KanaScriptFilter.KATAKANA -> item.katakana
-                            } &&
-                            (mode == KanaPracticeMode.QUIZ || item.strokePaths.isNotEmpty())
+                val allActive = catalog.listKana()
+                    .filter { !it.archaic && it.character.isNotBlank() && it.reading.isNotBlank() }
+                counterpartsByKey = allActive.associate { (it.reading to !it.katakana) to it.character }
+                val scriptMatching = allActive.filter { item ->
+                    when (scriptFilter) {
+                        KanaScriptFilter.ALL -> true
+                        KanaScriptFilter.HIRAGANA -> !item.katakana
+                        KanaScriptFilter.KATAKANA -> item.katakana
                     }
-                pool = all
-                val selected = all.shuffled(Random(randomSeed)).take(batchSize.coerceIn(1, 30))
+                }
+                pool = if (scriptMatching.distinctBy { it.reading }.size >= 4) scriptMatching else allActive
+                val filteredCandidates = if (selectedCharacters.isNotEmpty()) {
+                    allActive.filter { item ->
+                        item.character in selectedCharacters &&
+                            (mode != KanaPracticeMode.WRITING || item.strokePaths.isNotEmpty())
+                    }
+                } else {
+                    scriptMatching.filter { item ->
+                        (includeDakuten || !item.diacritic) &&
+                            (mode != KanaPracticeMode.WRITING || item.strokePaths.isNotEmpty())
+                    }
+                }
+                val limit = if (selectedCharacters.isNotEmpty()) {
+                    filteredCandidates.size.coerceAtLeast(1)
+                } else {
+                    batchSize.coerceIn(1, 200)
+                }
+                val selected = filteredCandidates.shuffled(Random(randomSeed)).take(limit)
                 if (selected.isEmpty()) {
                     _state.value = KanaPracticeUiState.Empty(
                         title = "No kana available",
@@ -258,6 +278,27 @@ class KanaPracticeController(
         }
     }
 
+    fun revealFlashcard() {
+        val current = _state.value as? KanaPracticeUiState.Active ?: return
+        if (current.mode != KanaPracticeMode.FLASHCARDS || current.card.revealed) return
+        _state.value = current.copy(card = current.card.copy(revealed = true))
+    }
+
+    fun completeFlashcard(confident: Boolean) {
+        val current = _state.value as? KanaPracticeUiState.Active ?: return
+        if (current.mode != KanaPracticeMode.FLASHCARDS) return
+        scope.launch {
+            val prefs = store.preferences.first()
+            if (!confident && prefs.repeatWrongAnswers && current.card.kana.character !in retriedChars) {
+                queue += current.card.kana
+                retriedChars = retriedChars + current.card.kana.character
+            }
+            answeredCount += 1
+            if (confident) correctCount += 1
+            advanceInternal(prefs.autoPlayAudio)
+        }
+    }
+
     fun completeWritingCard(confident: Boolean) {
         val current = _state.value as? KanaPracticeUiState.Active ?: return
         if (current.mode != KanaPracticeMode.WRITING) return
@@ -298,16 +339,23 @@ class KanaPracticeController(
             if (!sessionSaved && answeredCount > 0) {
                 sessionSaved = true
                 withContext(NonCancellable) {
+                    val finishedAt = clock.millis()
+                    val sessionMode = when (mode) {
+                        KanaPracticeMode.FLASHCARDS -> SessionMode.CARDS
+                        KanaPracticeMode.QUIZ -> SessionMode.QUIZ
+                        KanaPracticeMode.WRITING -> SessionMode.WRITING
+                    }
                     store.finishSession(
                         SessionRecord(
                             id = sessionId,
-                            mode = if (mode == KanaPracticeMode.WRITING) SessionMode.WRITING else SessionMode.QUIZ,
+                            mode = sessionMode,
                             startedAt = startedAt,
-                            finishedAt = clock.millis(),
+                            finishedAt = finishedAt,
                             total = answeredCount,
                             correct = correctCount,
                         ),
                     )
+                    onSessionSaved((finishedAt - startedAt).coerceAtLeast(1_000L))
                 }
             }
         }
@@ -332,8 +380,9 @@ class KanaPracticeController(
     }
 
     private fun prepareCard(index: Int, kana: KanaSummary): KanaPracticeCardState {
-        if (mode == KanaPracticeMode.WRITING) {
-            return KanaPracticeCardState(kana = kana)
+        val counterpart = counterpartsByKey[kana.reading to kana.katakana]
+        if (mode == KanaPracticeMode.WRITING || mode == KanaPracticeMode.FLASHCARDS) {
+            return KanaPracticeCardState(kana = kana, counterpart = counterpart)
         }
         val random = Random(randomSeed + index * 37L)
         val distractors = pool.asSequence()
@@ -346,6 +395,7 @@ class KanaPracticeController(
         val options = (distractors + kana.reading).distinct().shuffled(random)
         return KanaPracticeCardState(
             kana = kana,
+            counterpart = counterpart,
             options = options,
             correctAnswer = kana.reading,
         )
@@ -356,20 +406,26 @@ class KanaPracticeViewModel(
     scriptFilter: KanaScriptFilter,
     mode: KanaPracticeMode,
     includeDakuten: Boolean,
+    batchSize: Int = 71,
+    selectedCharacters: Set<String> = emptySet(),
     catalog: ReferenceCatalog,
     store: StudyStore,
     clock: Clock,
     applicationScope: CoroutineScope,
+    onSessionSaved: (Long) -> Unit = {},
 ) : ViewModel() {
     private val controller = KanaPracticeController(
         scriptFilter = scriptFilter,
         mode = mode,
         includeDakuten = includeDakuten,
+        batchSize = batchSize,
+        selectedCharacters = selectedCharacters,
         catalog = catalog,
         store = store,
         clock = clock,
         scope = viewModelScope,
         saveScope = applicationScope,
+        onSessionSaved = onSessionSaved,
     )
 
     val uiState: StateFlow<KanaPracticeUiState> = controller.state
@@ -379,6 +435,8 @@ class KanaPracticeViewModel(
 
     fun selectOption(option: String?) = controller.selectOption(option)
     fun advanceQuiz() = controller.advanceQuiz()
+    fun revealFlashcard() = controller.revealFlashcard()
+    fun completeFlashcard(confident: Boolean) = controller.completeFlashcard(confident)
     fun completeWritingCard(confident: Boolean) = controller.completeWritingCard(confident)
     fun requestExit() = controller.finishAndExit { _exitCompleted.value = true }
     fun onExitHandled() {
@@ -508,6 +566,8 @@ fun KanaPracticeScreen(
                 state = current,
                 onSelectOption = viewModel::selectOption,
                 onAdvanceQuiz = viewModel::advanceQuiz,
+                onRevealFlashcard = viewModel::revealFlashcard,
+                onCompleteFlashcard = viewModel::completeFlashcard,
                 onCompleteWriting = viewModel::completeWritingCard,
             )
         }
@@ -519,6 +579,8 @@ private fun ActiveKanaPracticeContent(
     state: KanaPracticeUiState.Active,
     onSelectOption: (String?) -> Unit,
     onAdvanceQuiz: () -> Unit,
+    onRevealFlashcard: () -> Unit,
+    onCompleteFlashcard: (Boolean) -> Unit,
     onCompleteWriting: (Boolean) -> Unit,
 ) {
     val card = state.card
@@ -533,8 +595,13 @@ private fun ActiveKanaPracticeContent(
         KanaScriptFilter.KATAKANA -> "Katakana"
     }
 
-    LaunchedEffect(state.index, card.kana.character, card.selectedAnswer, state.autoPlayAudio, speechReady) {
-        if (state.mode == KanaPracticeMode.QUIZ && card.selectedAnswer != null && state.autoPlayAudio && speechReady) {
+    LaunchedEffect(state.index, card.kana.character, card.selectedAnswer, card.revealed, state.autoPlayAudio, speechReady) {
+        val shouldSpeak = when (state.mode) {
+            KanaPracticeMode.QUIZ -> card.selectedAnswer != null
+            KanaPracticeMode.FLASHCARDS -> card.revealed
+            KanaPracticeMode.WRITING -> false
+        }
+        if (shouldSpeak && state.autoPlayAudio && speechReady) {
             speech.speak(card.kana.character)
         }
     }
@@ -592,8 +659,8 @@ private fun ActiveKanaPracticeContent(
                 snapshotHolder.value = state
             }
             val shown = snapshotHolder.value
-            if (shown.mode == KanaPracticeMode.QUIZ) {
-                KanaQuizBody(
+            when (shown.mode) {
+                KanaPracticeMode.QUIZ -> KanaQuizBody(
                     card = shown.card,
                     reduceMotion = reduceMotion,
                     onSelectOption = { option ->
@@ -601,8 +668,11 @@ private fun ActiveKanaPracticeContent(
                         onSelectOption(option)
                     },
                 )
-            } else {
-                KanaWritingBody(
+                KanaPracticeMode.FLASHCARDS -> KanaFlashcardBody(
+                    card = shown.card,
+                    reduceMotion = reduceMotion,
+                )
+                KanaPracticeMode.WRITING -> KanaWritingBody(
                     cardIndex = shown.index,
                     kana = shown.card.kana,
                 )
@@ -622,95 +692,219 @@ private fun ActiveKanaPracticeContent(
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (state.mode == KanaPracticeMode.QUIZ) {
-                        if (card.selectedAnswer == null) {
-                            OutlinedButton(
-                                onClick = {
-                                    haptics(KanjiHaptic.TAP)
-                                    onSelectOption(null)
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) {
-                                Text("I don't know", style = MaterialTheme.typography.labelLarge)
-                            }
-                        } else {
-                            val verdictIcon = when {
-                                card.wasCorrect -> Icons.Outlined.CheckCircle
-                                card.didNotKnow -> Icons.Outlined.Info
-                                else -> Icons.Outlined.Cancel
-                            }
-                            val verdictColor = when {
-                                card.wasCorrect -> themeColors.onSuccessContainer
-                                card.didNotKnow -> MaterialTheme.colorScheme.onSurfaceVariant
-                                else -> MaterialTheme.colorScheme.onErrorContainer
-                            }
-                            val bannerColor = when {
-                                card.wasCorrect -> themeColors.successContainer
-                                card.didNotKnow -> MaterialTheme.colorScheme.surfaceVariant
-                                else -> MaterialTheme.colorScheme.errorContainer
-                            }
-                            Surface(
-                                color = bannerColor,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    when (state.mode) {
+                        KanaPracticeMode.QUIZ -> {
+                            if (card.selectedAnswer == null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        onSelectOption(null)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 ) {
-                                    Icon(verdictIcon, contentDescription = null, tint = verdictColor)
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            when {
-                                                card.wasCorrect -> "Correct"
-                                                card.didNotKnow -> "Keep this one in mind"
-                                                else -> "Not quite"
-                                            },
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = verdictColor,
-                                        )
-                                        Text(
-                                            "${card.kana.character} = ${card.correctAnswer}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = verdictColor,
-                                        )
+                                    Text("I don't know", style = MaterialTheme.typography.labelLarge)
+                                }
+                            } else {
+                                val verdictIcon = when {
+                                    card.wasCorrect -> Icons.Outlined.CheckCircle
+                                    card.didNotKnow -> Icons.Outlined.Info
+                                    else -> Icons.Outlined.Cancel
+                                }
+                                val verdictColor = when {
+                                    card.wasCorrect -> themeColors.onSuccessContainer
+                                    card.didNotKnow -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    else -> MaterialTheme.colorScheme.onErrorContainer
+                                }
+                                val bannerColor = when {
+                                    card.wasCorrect -> themeColors.successContainer
+                                    card.didNotKnow -> MaterialTheme.colorScheme.surfaceVariant
+                                    else -> MaterialTheme.colorScheme.errorContainer
+                                }
+                                Surface(
+                                    color = bannerColor,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(verdictIcon, contentDescription = null, tint = verdictColor)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                when {
+                                                    card.wasCorrect -> "Correct"
+                                                    card.didNotKnow -> "Keep this one in mind"
+                                                    else -> "Not quite"
+                                                },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = verdictColor,
+                                            )
+                                            Text(
+                                                "${card.kana.character} = ${card.correctAnswer}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = verdictColor,
+                                            )
+                                        }
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        onAdvanceQuiz()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                                ) {
+                                    Text(if (state.index + 1 >= state.total) "Finish" else "Next")
+                                }
+                            }
+                        }
+                        KanaPracticeMode.FLASHCARDS -> {
+                            if (!card.revealed) {
+                                Button(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        onRevealFlashcard()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                                ) {
+                                    Text("REVEAL ANSWER")
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptics(KanjiHaptic.TAP)
+                                            onCompleteFlashcard(false)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                                    ) { Text("Needs practice") }
+                                    Button(
+                                        onClick = {
+                                            haptics(KanjiHaptic.CONFIRM)
+                                            onCompleteFlashcard(true)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                                    ) {
+                                        Text(if (state.index + 1 >= state.total) "Got it · Finish" else "Got it · Next")
                                     }
                                 }
                             }
-                            Button(
-                                onClick = {
-                                    haptics(KanjiHaptic.TAP)
-                                    onAdvanceQuiz()
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                            ) {
-                                Text(if (state.index + 1 >= state.total) "Finish" else "Next")
+                        }
+                        KanaPracticeMode.WRITING -> {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        onCompleteWriting(false)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                                ) { Text("Needs practice") }
+                                Button(
+                                    onClick = {
+                                        haptics(KanjiHaptic.CONFIRM)
+                                        onCompleteWriting(true)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                                ) {
+                                    Text(if (state.index + 1 >= state.total) "Got it · Finish" else "Got it · Next")
+                                }
                             }
                         }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    haptics(KanjiHaptic.TAP)
-                                    onCompleteWriting(false)
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                            ) { Text("Needs practice") }
-                            Button(
-                                onClick = {
-                                    haptics(KanjiHaptic.CONFIRM)
-                                    onCompleteWriting(true)
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                            ) {
-                                Text(if (state.index + 1 >= state.total) "Got it · Finish" else "Got it · Next")
-                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KanaFlashcardBody(
+    card: KanaPracticeCardState,
+    reduceMotion: Boolean,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ForgeCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MetaPill(if (card.kana.katakana) "Katakana" else "Hiragana")
+                    if (card.kana.diacritic) {
+                        MetaPill("Dakuten")
+                    }
+                }
+                Text(
+                    text = card.kana.character,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 96.sp,
+                    lineHeight = 108.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    JapaneseSpeechButton(card.kana.character, contentDescription = "Play kana")
+                }
+
+                AnimatedVisibility(
+                    visible = card.revealed,
+                    enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(200)),
+                    exit = ExitTransition.None,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = card.kana.reading,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (!card.counterpart.isNullOrBlank()) {
+                            Text(
+                                text = "${if (card.kana.katakana) "Hiragana" else "Katakana"}: ${card.counterpart}",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                        if (card.kana.example.isNotBlank()) {
+                            Text(
+                                text = "Example: ${card.kana.example}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        if (card.kana.origin.isNotBlank()) {
+                            Text(
+                                text = "Origin: ${card.kana.origin}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
                 }

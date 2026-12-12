@@ -47,6 +47,9 @@ data class QuizQuestionState(
     val didNotKnow: Boolean = false,
     val wasCorrect: Boolean = false,
     val optionToKanjiChar: Map<String, String> = emptyMap(),
+    val maskedExampleWord: String? = null,
+    val exampleReading: String? = null,
+    val exampleMeaning: String? = null,
 )
 
 data class StudyCardState(
@@ -78,6 +81,12 @@ sealed interface StudySessionUiState {
         val cramMode: Boolean = false,
         val correctCount: Int = 0,
         val wrongCount: Int = 0,
+        val quizTimerSeconds: Int = 0,
+        val hideQuizReadingHints: Boolean = false,
+        val autoAdvanceQuiz: Boolean = true,
+        val showRomaji: Boolean = true,
+        val simplifyReadings: Boolean = false,
+        val simplifyMeanings: Boolean = false,
     ) : StudySessionUiState
 
     data class Empty(
@@ -173,7 +182,15 @@ class StudySessionController(
                 val newToday = kanjiReviews.count { it.firstReviewedAt >= localStart }
                 val remainingNew = if (cramMode) 100 else (prefs.dailyNew - newToday).coerceAtLeast(0)
 
-                val builtQueue = buildQueue(spec, kanjiReviews, hiddenIds, remainingNew, now)
+                val builtQueue = buildQueue(
+                    spec = spec,
+                    kanjiReviews = kanjiReviews,
+                    hiddenIds = hiddenIds,
+                    remainingNew = remainingNew,
+                    now = now,
+                    maxDailySessionSize = prefs.maxSessionSize,
+                    prioritizeNewKanji = prefs.prioritizeNewKanji,
+                )
                 queue = builtQueue.toMutableList()
 
                 if (queue.isEmpty()) {
@@ -201,6 +218,12 @@ class StudySessionController(
                     canUndo = false,
                     guidedStrokeCheck = prefs.guidedStrokeCheck,
                     cramMode = cramMode,
+                    quizTimerSeconds = prefs.quizTimerSeconds,
+                    hideQuizReadingHints = prefs.hideQuizReadingHints,
+                    autoAdvanceQuiz = prefs.autoAdvanceQuiz,
+                    showRomaji = prefs.showRomaji,
+                    simplifyReadings = prefs.simplifyReadings,
+                    simplifyMeanings = prefs.simplifyMeanings,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -488,6 +511,12 @@ class StudySessionController(
                 cramMode = cramMode,
                 correctCount = correctCount,
                 wrongCount = (answeredCount - correctCount).coerceAtLeast(0),
+                quizTimerSeconds = prefs.quizTimerSeconds,
+                hideQuizReadingHints = prefs.hideQuizReadingHints,
+                autoAdvanceQuiz = prefs.autoAdvanceQuiz,
+                showRomaji = prefs.showRomaji,
+                simplifyReadings = prefs.simplifyReadings,
+                simplifyMeanings = prefs.simplifyMeanings,
             )
         }
     }
@@ -594,6 +623,12 @@ class StudySessionController(
                 cramMode = cramMode,
                 correctCount = correctCount,
                 wrongCount = (answeredCount - correctCount).coerceAtLeast(0),
+                quizTimerSeconds = prefs.quizTimerSeconds,
+                hideQuizReadingHints = prefs.hideQuizReadingHints,
+                autoAdvanceQuiz = prefs.autoAdvanceQuiz,
+                showRomaji = prefs.showRomaji,
+                simplifyReadings = prefs.simplifyReadings,
+                simplifyMeanings = prefs.simplifyMeanings,
             )
         }
     }
@@ -604,6 +639,8 @@ class StudySessionController(
         hiddenIds: Set<String>,
         remainingNew: Int,
         now: Long,
+        maxDailySessionSize: Int = 30,
+        prioritizeNewKanji: Boolean = false,
     ): List<KanjiSummary> = when (spec) {
         is SessionSpec.Collection -> {
             val items = store.getSetItems(spec.setId).filter { it.type == ReviewType.KANJI }
@@ -641,7 +678,8 @@ class StudySessionController(
             trouble.mapNotNull { byChar[it.id] }
         }
         SessionSpec.DailyReview -> {
-            val due = kanjiReviews.filter { it.dueAt <= now && it.id !in hiddenIds }.sortedBy { it.dueAt }.take(30)
+            val sessionCap = maxDailySessionSize.coerceIn(1, 200)
+            val due = kanjiReviews.filter { it.dueAt <= now && it.id !in hiddenIds }.sortedBy { it.dueAt }.take(sessionCap)
             val dueByChar = catalog.getKanjiSummaries(due.map { it.id })
             val dueCards = due.mapNotNull { dueByChar[it.id] }
             val seen = kanjiReviews.asSequence().map { it.id }.toSet() + hiddenIds
@@ -654,7 +692,8 @@ class StudySessionController(
                 if (!page.hasMore) break
                 pageOffset += page.items.size
             }
-            (dueCards + unseen).distinctBy { it.code }
+            val ordered = if (prioritizeNewKanji) unseen + dueCards else dueCards + unseen
+            ordered.distinctBy { it.code }.take(sessionCap)
         }
     }
 
@@ -688,6 +727,7 @@ class StudySessionController(
                 detail = detail,
                 preferred = quizFocus ?: prefs.quizPrompt,
                 useSmartConfusable = prefs.smartDistractors,
+                blankSymbol = if (prefs.useUnderscoreBlank) "＿" else "○",
             )
         } else {
             null
@@ -713,6 +753,7 @@ class StudySessionController(
         detail: KanjiDetail,
         preferred: QuizPrompt,
         useSmartConfusable: Boolean = true,
+        blankSymbol: String = "○",
     ): QuizQuestionState {
         val similarFirst = if (useSmartConfusable) {
             runCatching { catalog.findSimilarKanji(detail, limit = 6) }.getOrDefault(emptyList())
@@ -733,7 +774,9 @@ class StudySessionController(
         val distractors = (similarFirst + fallback).take(11)
         val allCandidates = (distractors + target).distinctBy { it.code }
 
-        val includeWords = preferred == QuizPrompt.WORD || preferred == QuizPrompt.MIXED
+        val includeWords = preferred == QuizPrompt.WORD ||
+            preferred == QuizPrompt.MIXED ||
+            preferred == QuizPrompt.EXAMPLE_TO_KANJI
         val includeSentences = preferred == QuizPrompt.SENTENCE || preferred == QuizPrompt.MIXED
         val candidateInfos = catalog.getQuizCandidates(
             codes = allCandidates.map { it.code },
@@ -753,6 +796,7 @@ class StudySessionController(
         fun answerText(item: KanjiSummary): String {
             val info: QuizCandidateInfo? = candidateInfos[item.code]
             return when (prompt) {
+                QuizPrompt.INFO_TO_KANJI, QuizPrompt.EXAMPLE_TO_KANJI -> item.character
                 QuizPrompt.MEANING, QuizPrompt.MIXED, QuizPrompt.TYPED_MEANING -> item.meaning.ifBlank { item.character }
                 QuizPrompt.READING, QuizPrompt.TYPED_READING -> {
                     val reading = info?.readings?.firstOrNull()
@@ -842,6 +886,20 @@ class StudySessionController(
             }
             put(correct, target.character)
         }
+        val exampleWordEntry = if (prompt == QuizPrompt.EXAMPLE_TO_KANJI) {
+            detail.words
+                .sortedByDescending { it.common }
+                .firstOrNull { word -> word.forms.any { it.contains(target.character) } }
+        } else {
+            null
+        }
+        val exampleForm = exampleWordEntry?.forms?.firstOrNull { it.contains(target.character) }
+            ?: if (prompt == QuizPrompt.EXAMPLE_TO_KANJI) targetInfo?.sampleWord else null
+        val maskedExampleWord = exampleForm?.replace(target.character, blankSymbol)
+        val exampleReading = exampleWordEntry?.readings?.firstOrNull()?.takeIf(String::isNotBlank)
+        val exampleMeaning = exampleWordEntry?.let { word ->
+            word.glosses.take(2).joinToString("; ").ifBlank { word.translation }.takeIf(String::isNotBlank)
+        }
         return QuizQuestionState(
             prompt = prompt,
             options = options,
@@ -850,6 +908,9 @@ class StudySessionController(
             isTyped = isTyped,
             isListening = isListening,
             optionToKanjiChar = optionToKanjiChar,
+            maskedExampleWord = maskedExampleWord,
+            exampleReading = exampleReading,
+            exampleMeaning = exampleMeaning,
         )
     }
 
@@ -927,6 +988,8 @@ class StudySessionController(
             if (hasSentence) add(QuizPrompt.SENTENCE)
         }
         return when (preferred) {
+            QuizPrompt.INFO_TO_KANJI -> QuizPrompt.INFO_TO_KANJI
+            QuizPrompt.EXAMPLE_TO_KANJI -> if (hasWord) QuizPrompt.EXAMPLE_TO_KANJI else QuizPrompt.INFO_TO_KANJI
             QuizPrompt.MIXED -> available[position.mod(available.size)]
             QuizPrompt.READING -> if (hasReading) QuizPrompt.READING else QuizPrompt.MEANING
             QuizPrompt.TYPED_READING -> if (hasReading) QuizPrompt.TYPED_READING else QuizPrompt.TYPED_MEANING

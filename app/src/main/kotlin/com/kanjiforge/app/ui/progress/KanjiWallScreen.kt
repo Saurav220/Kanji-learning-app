@@ -57,6 +57,7 @@ import com.kanjiforge.app.ui.components.ForgeProgressBar
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.ScreenHeading
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
+import com.kanjiforge.app.ui.theme.KanjiForgeColors
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -129,6 +130,20 @@ fun KanjiWallScreen(
         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
     )
+    val readyContent = uiState.content as? KanjiWallState.Ready
+    val filteredTiles = remember(readyContent, uiState.filter) {
+        readyContent?.tiles?.filter { tile ->
+            when (uiState.filter) {
+                WallTierFilter.ALL -> true
+                WallTierFilter.DUE -> tile.isDue
+                WallTierFilter.MATURE -> tile.tier == KanjiMasteryTier.MATURE
+                WallTierFilter.YOUNG -> tile.tier == KanjiMasteryTier.YOUNG
+                WallTierFilter.LEARNING -> tile.tier == KanjiMasteryTier.LEARNING
+                WallTierFilter.TROUBLE -> tile.tier == KanjiMasteryTier.TROUBLE
+                WallTierFilter.UNSEEN -> tile.tier == KanjiMasteryTier.UNSEEN
+            }
+        }.orEmpty()
+    }
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 48.dp),
@@ -178,18 +193,6 @@ fun KanjiWallScreen(
                 }
             }
             is KanjiWallState.Ready -> {
-                val filteredTiles = content.tiles.filter { tile ->
-                    when (uiState.filter) {
-                        WallTierFilter.ALL -> true
-                        WallTierFilter.DUE -> tile.isDue
-                        WallTierFilter.MATURE -> tile.tier == KanjiMasteryTier.MATURE
-                        WallTierFilter.YOUNG -> tile.tier == KanjiMasteryTier.YOUNG
-                        WallTierFilter.LEARNING -> tile.tier == KanjiMasteryTier.LEARNING
-                        WallTierFilter.TROUBLE -> tile.tier == KanjiMasteryTier.TROUBLE
-                        WallTierFilter.UNSEEN -> tile.tier == KanjiMasteryTier.UNSEEN
-                    }
-                }
-
                 item(span = { GridItemSpan(maxLineSpan) }, key = "wall-summary") {
                     ForgeCard {
                         Column(
@@ -252,6 +255,7 @@ fun KanjiWallScreen(
                     ) { tile ->
                         WallKanjiTileCell(
                             tile = tile,
+                            colors = colors,
                             onClick = {
                                 haptics(KanjiHaptic.TAP)
                                 onOpenKanji(tile.code)
@@ -268,43 +272,48 @@ fun KanjiWallScreen(
     }
 }
 
+private val WALL_TILE_SHAPE = RoundedCornerShape(10.dp)
+
 @Composable
 private fun WallKanjiTileCell(
     tile: KanjiWallTile,
+    colors: KanjiForgeColors,
     onClick: () -> Unit,
 ) {
-    val colors = KanjiForgeTheme.colors
-    val (bg, fg, border) = when (tile.tier) {
-        KanjiMasteryTier.MATURE -> Triple(
-            colors.ratingGood.copy(alpha = 0.24f),
-            colors.ratingGood,
-            colors.ratingGood.copy(alpha = 0.55f),
-        )
-        KanjiMasteryTier.YOUNG -> Triple(
-            colors.modeWritingAccent.copy(alpha = 0.16f),
-            MaterialTheme.colorScheme.onSurface,
-            colors.modeWritingAccent.copy(alpha = 0.40f),
-        )
-        KanjiMasteryTier.LEARNING -> Triple(
-            colors.modeQuizAccent.copy(alpha = 0.18f),
-            colors.modeQuizAccent,
-            colors.modeQuizAccent.copy(alpha = 0.45f),
-        )
-        KanjiMasteryTier.TROUBLE -> Triple(
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
-            MaterialTheme.colorScheme.error,
-            MaterialTheme.colorScheme.error.copy(alpha = 0.65f),
-        )
-        KanjiMasteryTier.SUSPENDED -> Triple(
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            Color.Transparent,
-        )
-        KanjiMasteryTier.UNSEEN -> Triple(
-            MaterialTheme.colorScheme.surfaceContainerLow,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            colors.cardBorder.copy(alpha = 0.6f),
-        )
+    val bg: Color
+    val fg: Color
+    val border: Color
+    when (tile.tier) {
+        KanjiMasteryTier.MATURE -> {
+            bg = colors.ratingGood.copy(alpha = 0.24f)
+            fg = colors.ratingGood
+            border = colors.ratingGood.copy(alpha = 0.55f)
+        }
+        KanjiMasteryTier.YOUNG -> {
+            bg = colors.modeWritingAccent.copy(alpha = 0.16f)
+            fg = MaterialTheme.colorScheme.onSurface
+            border = colors.modeWritingAccent.copy(alpha = 0.40f)
+        }
+        KanjiMasteryTier.LEARNING -> {
+            bg = colors.modeQuizAccent.copy(alpha = 0.18f)
+            fg = colors.modeQuizAccent
+            border = colors.modeQuizAccent.copy(alpha = 0.45f)
+        }
+        KanjiMasteryTier.TROUBLE -> {
+            bg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
+            fg = MaterialTheme.colorScheme.error
+            border = MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+        }
+        KanjiMasteryTier.SUSPENDED -> {
+            bg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            fg = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            border = Color.Transparent
+        }
+        KanjiMasteryTier.UNSEEN -> {
+            bg = MaterialTheme.colorScheme.surfaceContainerLow
+            fg = MaterialTheme.colorScheme.onSurfaceVariant
+            border = colors.cardBorder.copy(alpha = 0.6f)
+        }
     }
 
     val effectiveBorder = if (tile.isDue) {
@@ -317,7 +326,7 @@ private fun WallKanjiTileCell(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = WALL_TILE_SHAPE,
         color = bg,
         border = effectiveBorder,
         modifier = Modifier.fillMaxWidth().aspectRatio(1f),

@@ -7,8 +7,10 @@ enum class ReviewType { KANJI, WORD }
 enum class SessionMode { CARDS, QUIZ, WRITING }
 enum class CardDirection { MEANING, READING, KANJI }
 enum class QuizPrompt {
+    INFO_TO_KANJI,
     MEANING,
     READING,
+    EXAMPLE_TO_KANJI,
     WORD,
     SENTENCE,
     MIXED,
@@ -17,6 +19,13 @@ enum class QuizPrompt {
     LISTENING,
 }
 enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED }
+enum class CharacterFontStyle { SERIF, SANS, HANDWRITTEN }
+enum class ScreenOrientationMode { SYSTEM, PORTRAIT, LANDSCAPE }
+enum class StrokeAnimationSpeed(val stepDelayMs: Long, val label: String) {
+    SLOW(650L, "Slow"),
+    NORMAL(420L, "Normal"),
+    FAST(240L, "Fast"),
+}
 
 data class ReviewRecord(
     val type: ReviewType,
@@ -66,10 +75,68 @@ data class StudyPreferences(
     val smartDistractors: Boolean = true,
     val vacationMode: Boolean = false,
     val vacationStartedAt: Long = 0L,
+    val recentActivityJson: String = "",
+    // Display & accessibility
+    val characterFont: CharacterFontStyle = CharacterFontStyle.SERIF,
+    val screenOrientation: ScreenOrientationMode = ScreenOrientationMode.SYSTEM,
+    val strokeAnimationSpeed: StrokeAnimationSpeed = StrokeAnimationSpeed.NORMAL,
+    val autoplayStrokeAnimations: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    val removeTransitions: Boolean = false,
+    val removeStrokeTransitions: Boolean = false,
+    val showNotesInLists: Boolean = true,
+    val drawingPadMaxDp: Int = 300,
+    val drawingPadGridLines: Int = 2,
+    val largeExampleText: Boolean = false,
+    val colorblindSupport: Boolean = false,
+    val leftHanded: Boolean = false,
+    // Study options
+    val showRomaji: Boolean = true,
+    val simplifyReadings: Boolean = false,
+    val simplifyMeanings: Boolean = false,
+    val disableVibrations: Boolean = false,
+    val dailyTargetMinutes: Int = 10,
+    val streakRequiresTarget: Boolean = false,
+    val quizTimerSeconds: Int = 0,
+    // Guided Study
+    val maxSessionSize: Int = 20,
+    val prioritizeNewKanji: Boolean = false,
+    val hideQuizReadingHints: Boolean = false,
+    val autoAdvanceQuiz: Boolean = true,
+    // Notifications
+    val reminderRequireStreak: Boolean = false,
+    val reminderUseStudyTarget: Boolean = false,
+    val reminderCustomMessage: String = "",
+    val targetReachedNotification: Boolean = false,
+    // Backup & troubleshooting
+    val includeSettingsInBackup: Boolean = true,
+    val useUnderscoreBlank: Boolean = false,
+    val ignoreSystemReduceMotion: Boolean = false,
 ) {
     val effectiveThemeMode: ThemeMode
         get() = if (themeMode == ThemeMode.DARK && amoledDark) ThemeMode.AMOLED else themeMode
 }
+
+enum class RecentActivityKind {
+    KANA,
+    RADICALS,
+    STUDY_DECK,
+    WORD_DECK,
+    COLLECTION,
+}
+
+data class RecentActivityEntry(
+    val id: String,
+    val kind: RecentActivityKind,
+    val title: String,
+    val badge: String,
+    val itemCount: Int,
+    val totalStudyMillis: Long = 0L,
+    val lastVisitedAt: Long = 0L,
+    val familyName: String? = null,
+    val level: Int? = null,
+    val setId: String? = null,
+)
 
 data class UserNote(
     val type: ReviewType,

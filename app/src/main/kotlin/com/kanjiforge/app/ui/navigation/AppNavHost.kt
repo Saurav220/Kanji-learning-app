@@ -1,16 +1,16 @@
 package com.kanjiforge.app.ui.navigation
 
+import android.app.Activity
+import android.content.Context
+import android.view.WindowManager
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -30,12 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -44,14 +39,17 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -72,13 +70,24 @@ import com.kanjiforge.app.AppContainer
 import com.kanjiforge.app.data.reference.CatalogBootstrapState
 import com.kanjiforge.app.data.reference.ReferenceCatalog
 import com.kanjiforge.app.data.reference.model.StudySequenceFamily
+import com.kanjiforge.app.domain.CharacterFontStyle
 import com.kanjiforge.app.domain.CommuteSource
 import com.kanjiforge.app.domain.DrawerStatsState
 import com.kanjiforge.app.domain.QuizPrompt
+import com.kanjiforge.app.domain.RecentActivityEntry
+import com.kanjiforge.app.domain.RecentActivityKind
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionSpec
 import com.kanjiforge.app.domain.StudyPreferences
+import com.kanjiforge.app.domain.StudyStore
 import com.kanjiforge.app.domain.ThemeMode
+import com.kanjiforge.app.reminders.StudyReminderReceiver
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import com.kanjiforge.app.ui.library.RadicalPracticeMode
+import com.kanjiforge.app.ui.library.RadicalPracticeScreen
+import com.kanjiforge.app.ui.library.RadicalPracticeViewModel
 import com.kanjiforge.app.ui.library.SentenceReaderScreen
 import com.kanjiforge.app.ui.library.SentenceReaderViewModel
 import com.kanjiforge.app.ui.progress.KanjiWallScreen
@@ -86,10 +95,25 @@ import com.kanjiforge.app.ui.progress.KanjiWallViewModel
 import com.kanjiforge.app.ui.study.AudioCommuteScreen
 import com.kanjiforge.app.ui.study.AudioCommuteViewModel
 import com.kanjiforge.app.ui.components.KanjiHaptic
+import com.kanjiforge.app.ui.components.LocalAnimateStrokes
+import com.kanjiforge.app.ui.components.LocalAutoplayStrokeAnimations
 import com.kanjiforge.app.ui.components.LocalBrushStyle
+import com.kanjiforge.app.ui.components.LocalCharacterFontFamily
+import com.kanjiforge.app.ui.components.LocalDisableVibrations
+import com.kanjiforge.app.ui.components.LocalDrawingPadGridLines
+import com.kanjiforge.app.ui.components.LocalDrawingPadMaxDp
+import com.kanjiforge.app.ui.components.LocalLargeExampleText
+import com.kanjiforge.app.ui.components.LocalLeftHanded
+import com.kanjiforge.app.ui.components.LocalReduceMotionOverride
 import com.kanjiforge.app.ui.components.LocalShowFurigana
+import com.kanjiforge.app.ui.components.LocalShowNotesInLists
+import com.kanjiforge.app.ui.components.LocalShowRomaji
+import com.kanjiforge.app.ui.components.LocalSimplifyMeanings
+import com.kanjiforge.app.ui.components.LocalSimplifyReadings
 import com.kanjiforge.app.ui.components.LocalSnackbarHostState
+import com.kanjiforge.app.ui.components.LocalSpeechReady
 import com.kanjiforge.app.ui.components.LocalSpeechSpeaker
+import com.kanjiforge.app.ui.components.LocalStrokeAnimationSpeedMs
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.components.rememberReduceMotion
 import com.kanjiforge.app.ui.kanji.KanjiDetailScreen
@@ -139,6 +163,8 @@ import com.kanjiforge.app.ui.words.WordSessionSource
 import com.kanjiforge.app.ui.words.WordSetsScreen
 import com.kanjiforge.app.ui.words.WordSetsViewModel
 import com.kanjiforge.app.ui.words.WordStudyMode
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 
 @Composable
@@ -160,13 +186,39 @@ fun KanjiForgeApp(
 
         is CatalogBootstrapState.Ready -> {
             val studyCatalog = remember(current.catalog) { container.studyCatalogFor(current.catalog) }
+            val speechReady by container.speechSpeaker.isReady.collectAsStateWithLifecycle()
             LaunchedEffect(uiState.preferences.speechRate) {
                 container.speechSpeaker.setSpeechRate(uiState.preferences.speechRate)
             }
+            val charFontFamily = when (uiState.preferences.characterFont) {
+                CharacterFontStyle.SERIF -> FontFamily.Serif
+                CharacterFontStyle.SANS -> FontFamily.SansSerif
+                CharacterFontStyle.HANDWRITTEN -> FontFamily.Cursive
+            }
+            val reduceMotionOverride: Boolean? = when {
+                uiState.preferences.removeTransitions -> true
+                uiState.preferences.ignoreSystemReduceMotion -> false
+                else -> null
+            }
             CompositionLocalProvider(
                 LocalSpeechSpeaker provides container.speechSpeaker,
+                LocalSpeechReady provides speechReady,
                 LocalShowFurigana provides uiState.preferences.showFurigana,
                 LocalBrushStyle provides uiState.preferences.brushStyle,
+                LocalDisableVibrations provides uiState.preferences.disableVibrations,
+                LocalReduceMotionOverride provides reduceMotionOverride,
+                LocalCharacterFontFamily provides charFontFamily,
+                LocalStrokeAnimationSpeedMs provides uiState.preferences.strokeAnimationSpeed.stepDelayMs,
+                LocalAutoplayStrokeAnimations provides uiState.preferences.autoplayStrokeAnimations,
+                LocalAnimateStrokes provides !uiState.preferences.removeStrokeTransitions,
+                LocalDrawingPadMaxDp provides uiState.preferences.drawingPadMaxDp,
+                LocalDrawingPadGridLines provides uiState.preferences.drawingPadGridLines,
+                LocalShowRomaji provides uiState.preferences.showRomaji,
+                LocalSimplifyReadings provides uiState.preferences.simplifyReadings,
+                LocalSimplifyMeanings provides uiState.preferences.simplifyMeanings,
+                LocalShowNotesInLists provides uiState.preferences.showNotesInLists,
+                LocalLargeExampleText provides uiState.preferences.largeExampleText,
+                LocalLeftHanded provides uiState.preferences.leftHanded,
             ) {
                 AppShell(
                     container = container,
@@ -208,8 +260,33 @@ private fun AppShell(
     val backStack by navController.currentBackStackEntryAsState()
     val currentRouteKey = backStack?.destination?.toAppRouteKey() ?: AppRouteKey.TODAY
     val chrome = resolveChrome(currentRouteKey)
-    val drawerStats by remember(studyCatalog) { studyCatalog.observeDrawerStats() }
-        .collectAsStateWithLifecycle(initialValue = DrawerStatsState())
+    val context = LocalContext.current
+    val isInStudyScreen = currentRouteKey == AppRouteKey.STUDY_SESSION ||
+        currentRouteKey == AppRouteKey.WORD_QUIZ ||
+        currentRouteKey == AppRouteKey.KANA_PRACTICE ||
+        currentRouteKey == AppRouteKey.RADICAL_PRACTICE ||
+        currentRouteKey == AppRouteKey.AUDIO_COMMUTE
+
+    DisposableEffect(preferences.keepScreenOn, isInStudyScreen) {
+        val window = (context as? Activity)?.window
+        val shouldKeep = preferences.keepScreenOn && isInStudyScreen
+        if (shouldKeep) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (shouldKeep) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+    TargetReachedObserver(
+        store = container.studyStore,
+        context = context,
+        enabled = preferences.targetReachedNotification,
+        dailyTargetMinutes = preferences.dailyTargetMinutes,
+    )
     val systemDark = isSystemInDarkTheme()
     val isLightTheme = when (preferences.effectiveThemeMode) {
         ThemeMode.LIGHT -> true
@@ -285,8 +362,9 @@ private fun AppShell(
             drawerState = drawerState,
             gesturesEnabled = drawerState.isOpen,
             drawerContent = {
-                AppNavigationDrawerContent(
-                    stats = drawerStats,
+                DrawerContentHost(
+                    drawerState = drawerState,
+                    studyCatalog = studyCatalog,
                     currentRouteKey = currentRouteKey,
                     isLightTheme = isLightTheme,
                     onNavigateTopLevel = { route ->
@@ -304,6 +382,16 @@ private fun AppShell(
                         navController.navigate(StudySetsRoute.from(StudySequenceFamily.JLPT, level)) {
                             launchSingleTop = true
                         }
+                    },
+                    onOpenAudioCommute = {
+                        scope.launch { drawerState.close() }
+                        navController.navigate(AudioCommuteRoute(CommuteSource.KANJI.name)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onStartDailySrs = {
+                        scope.launch { drawerState.close() }
+                        launchSession(SessionMode.CARDS, SessionSpec.DailyReview)
                     },
                     onToggleDayMode = {
                         scope.launch {
@@ -324,176 +412,93 @@ private fun AppShell(
             },
         ) {
             val colors = KanjiForgeTheme.colors
-            val selectedTab = primaryTabSelectionFor(currentRouteKey)
 
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val useRail = maxWidth >= 600.dp
-
-                Row(Modifier.fillMaxSize()) {
-                    if (useRail && chrome.showBottomNav) {
-                        NavigationRail(
-                            containerColor = colors.dockContainer,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            header = {
-                                IconButton(onClick = {
-                                    haptics(KanjiHaptic.TAP)
-                                    scope.launch { drawerState.open() }
-                                }) {
-                                    Icon(Icons.Outlined.Menu, contentDescription = "Open navigation")
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    Column {
+                        CenterAlignedTopAppBar(
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        if (chrome.isTopLevel) {
+                                            scope.launch { drawerState.open() }
+                                        } else {
+                                            val activeExit = sessionExitHandler
+                                            val inActiveQuiz = currentRouteKey == AppRouteKey.STUDY_SESSION ||
+                                                currentRouteKey == AppRouteKey.WORD_QUIZ ||
+                                                currentRouteKey == AppRouteKey.KANA_PRACTICE ||
+                                                currentRouteKey == AppRouteKey.RADICAL_PRACTICE
+                                            if (inActiveQuiz && activeExit != null) {
+                                                activeExit()
+                                            } else {
+                                                navController.popBackStack()
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        if (chrome.isTopLevel) Icons.Outlined.Menu else Icons.AutoMirrored.Outlined.ArrowBack,
+                                        contentDescription = if (chrome.isTopLevel) "Open navigation" else "Go back",
+                                    )
                                 }
                             },
-                        ) {
-                            Spacer(Modifier.weight(1f))
-                            primaryTabDestinations.forEach { tab ->
-                                val selected = selectedTab == tab.key
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = {
-                                        if (!selected) {
-                                            haptics(KanjiHaptic.TICK)
-                                            navigateToTopLevel(tab.route)
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(
-                                            if (selected) tab.selectedIcon else tab.icon,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    label = { Text(tab.label, maxLines = 1) },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
+                            title = {
+                                val topBarTitle = if (currentRouteKey == AppRouteKey.STUDY_SETS) {
+                                    runCatching { backStack?.toRoute<StudySetsRoute>() }
+                                        .getOrNull()
+                                        ?.let { it.family.shortDeckTitle(it.level) }
+                                        ?: chrome.title
+                                } else {
+                                    chrome.title
+                                }
+                                Text(
+                                    topBarTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
-                            }
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
-
-                    Scaffold(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        containerColor = MaterialTheme.colorScheme.background,
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
-                        topBar = {
-                            Column {
-                                CenterAlignedTopAppBar(
-                                    navigationIcon = {
-                                        if (!chrome.isTopLevel || !(useRail && chrome.showBottomNav)) {
-                                            IconButton(
-                                                onClick = {
-                                                    haptics(KanjiHaptic.TAP)
-                                                    if (chrome.isTopLevel) {
-                                                        scope.launch { drawerState.open() }
-                                                    } else {
-                                                        val activeExit = sessionExitHandler
-                                                        val inActiveQuiz = currentRouteKey == AppRouteKey.STUDY_SESSION ||
-                                                            currentRouteKey == AppRouteKey.WORD_QUIZ
-                                                        if (inActiveQuiz && activeExit != null) {
-                                                            activeExit()
-                                                        } else {
-                                                            navController.popBackStack()
-                                                        }
-                                                    }
-                                                },
-                                            ) {
-                                                Icon(
-                                                    if (chrome.isTopLevel) Icons.Outlined.Menu else Icons.AutoMirrored.Outlined.ArrowBack,
-                                                    contentDescription = if (chrome.isTopLevel) "Open navigation" else "Go back",
-                                                )
-                                            }
-                                        }
-                                    },
-                                    title = {
-                                        val topBarTitle = if (currentRouteKey == AppRouteKey.STUDY_SETS) {
-                                            runCatching { backStack?.toRoute<StudySetsRoute>() }
-                                                .getOrNull()
-                                                ?.let { it.family.shortDeckTitle(it.level) }
-                                                ?: chrome.title
-                                        } else {
-                                            chrome.title
-                                        }
-                                        Text(
-                                            topBarTitle,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontFamily = FontFamily.Serif,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    },
-                                    actions = {
-                                        if (chrome.showSearchFab) {
-                                            IconButton(onClick = {
-                                                haptics(KanjiHaptic.TAP)
-                                                navigateToTopLevel(KanjiListRoute())
-                                            }) {
-                                                Icon(Icons.Outlined.Search, contentDescription = "Search kanji")
-                                            }
-                                        }
-                                        if (chrome.showSettings) {
-                                            IconButton(onClick = {
-                                                haptics(KanjiHaptic.TAP)
-                                                navController.navigate(SettingsRoute) { launchSingleTop = true }
-                                            }) {
-                                                Icon(Icons.Outlined.Settings, contentDescription = "Settings")
-                                            }
-                                        } else if (!chrome.showSearchFab) {
-                                            Spacer(Modifier.widthIn(min = 48.dp))
-                                        }
-                                    },
-                                    colors = TopAppBarDefaults.topAppBarColors(
-                                        containerColor = colors.topBarContainer,
-                                        titleContentColor = colors.topBarContent,
-                                        navigationIconContentColor = colors.topBarContent,
-                                        actionIconContentColor = colors.topBarContent,
-                                    ),
-                                )
-                                HorizontalDivider(thickness = 0.75.dp, color = colors.dockBorder.copy(alpha = 0.6f))
-                            }
-                        },
-                        bottomBar = {
-                            if (!useRail && chrome.showBottomNav) {
-                                Column {
-                                    HorizontalDivider(thickness = 0.75.dp, color = colors.dockBorder.copy(alpha = 0.75f))
-                                    NavigationBar(containerColor = colors.dockContainer) {
-                                        primaryTabDestinations.forEach { tab ->
-                                            val selected = selectedTab == tab.key
-                                            NavigationBarItem(
-                                                selected = selected,
-                                                onClick = {
-                                                    if (!selected) {
-                                                        haptics(KanjiHaptic.TICK)
-                                                        navigateToTopLevel(tab.route)
-                                                    }
-                                                },
-                                                icon = {
-                                                    Icon(
-                                                        if (selected) tab.selectedIcon else tab.icon,
-                                                        contentDescription = null,
-                                                    )
-                                                },
-                                                label = { Text(tab.label, maxLines = 1) },
-                                                colors = NavigationBarItemDefaults.colors(
-                                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                ),
-                                            )
-                                        }
+                            },
+                            actions = {
+                                if (chrome.showSearchFab) {
+                                    IconButton(onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        navigateToTopLevel(WordListRoute)
+                                    }) {
+                                        Icon(Icons.Outlined.Search, contentDescription = "Search dictionary")
                                     }
                                 }
-                            }
-                        },
-                    ) { contentPadding ->
+                                if (chrome.showSettings) {
+                                    IconButton(onClick = {
+                                        haptics(KanjiHaptic.TAP)
+                                        navController.navigate(SettingsRoute) { launchSingleTop = true }
+                                    }) {
+                                        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+                                    }
+                                } else if (!chrome.showSearchFab) {
+                                    Spacer(Modifier.widthIn(min = 48.dp))
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = colors.topBarContainer,
+                                titleContentColor = colors.topBarContent,
+                                navigationIconContentColor = colors.topBarContent,
+                                actionIconContentColor = colors.topBarContent,
+                            ),
+                        )
+                        HorizontalDivider(thickness = 0.75.dp, color = colors.dockBorder.copy(alpha = 0.6f))
+                    }
+                },
+            ) { contentPadding ->
                         val maxContentWidth = when (currentRouteKey) {
                             AppRouteKey.TODAY -> 1040.dp
                             AppRouteKey.STUDY_SESSION,
                             AppRouteKey.WORD_QUIZ,
                             AppRouteKey.KANA_PRACTICE,
+                            AppRouteKey.RADICAL_PRACTICE,
                             -> 880.dp
                             AppRouteKey.KANJI_DETAIL,
                             AppRouteKey.KANJI_LIST,
@@ -514,10 +519,10 @@ private fun AppShell(
                                 navController = navController,
                                 startDestination = TodayRoute,
                                 modifier = Modifier.fillMaxSize(),
-                                enterTransition = { if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) },
-                                exitTransition = { if (reduceMotion) ExitTransition.None else fadeOut(tween(140)) },
-                                popEnterTransition = { if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) },
-                                popExitTransition = { if (reduceMotion) ExitTransition.None else fadeOut(tween(140)) },
+                                enterTransition = { if (reduceMotion) EnterTransition.None else fadeIn(tween(120)) },
+                                exitTransition = { if (reduceMotion) ExitTransition.None else fadeOut(tween(90)) },
+                                popEnterTransition = { if (reduceMotion) EnterTransition.None else fadeIn(tween(120)) },
+                                popExitTransition = { if (reduceMotion) ExitTransition.None else fadeOut(tween(90)) },
                             ) {
                     composable<TodayRoute> {
                         val vm = rememberVm("today") { TodayViewModel(studyCatalog) }
@@ -525,9 +530,6 @@ private fun AppShell(
                             viewModel = vm,
                             onStart = { mode ->
                                 launchSession(mode, SessionSpec.DailyReview)
-                            },
-                            onStudy = {
-                                navigateToTopLevel(StudySequencesRoute)
                             },
                             onKana = {
                                 navController.navigate(KanaLibraryRoute) { launchSingleTop = true }
@@ -547,20 +549,35 @@ private fun AppShell(
                                     ),
                                 )
                             },
-                            onWordDecks = {
-                                navigateToTopLevel(WordListRoute)
-                            },
                             onSentenceReader = {
                                 navigateToTopLevel(SentenceReaderRoute)
-                            },
-                            onAudioCommute = {
-                                navController.navigate(AudioCommuteRoute(CommuteSource.KANJI.name)) { launchSingleTop = true }
                             },
                             onKanjiWall = {
                                 navigateToTopLevel(KanjiWallRoute)
                             },
                             onSettings = {
                                 navController.navigate(SettingsRoute) { launchSingleTop = true }
+                            },
+                            onOpenRecentActivity = { entry ->
+                                when (entry.kind) {
+                                    RecentActivityKind.KANA -> navController.navigate(KanaLibraryRoute) { launchSingleTop = true }
+                                    RecentActivityKind.RADICALS -> navController.navigate(RadicalsLibraryRoute) { launchSingleTop = true }
+                                    RecentActivityKind.STUDY_DECK -> {
+                                        val family = entry.familyName?.let {
+                                            runCatching { StudySequenceFamily.valueOf(it) }.getOrNull()
+                                        } ?: StudySequenceFamily.JLPT
+                                        val level = entry.level ?: 5
+                                        navController.navigate(StudySetsRoute.from(family, level)) { launchSingleTop = true }
+                                    }
+                                    RecentActivityKind.WORD_DECK -> {
+                                        navController.navigate(WordSetsRoute(entry.level ?: 5)) { launchSingleTop = true }
+                                    }
+                                    RecentActivityKind.COLLECTION -> {
+                                        entry.setId?.let { id ->
+                                            navController.navigate(CollectionDetailRoute(id)) { launchSingleTop = true }
+                                        }
+                                    }
+                                }
                             },
                         )
                     }
@@ -576,9 +593,12 @@ private fun AppShell(
                                 initialSavedOnly = route.savedOnly,
                             )
                         }
-                        KanjiListScreen(vm) { code ->
-                            navController.navigate(KanjiDetailRoute(code))
-                        }
+                        KanjiListScreen(
+                            viewModel = vm,
+                            onOpen = { code -> navController.navigate(KanjiDetailRoute(code)) },
+                            onSwitchToWords = { navigateToTopLevel(WordListRoute) },
+                            onOpenCreatedDeck = { setId -> navController.navigate(CollectionDetailRoute(setId)) },
+                        )
                     }
 
                     composable<KanjiDetailRoute> { entry ->
@@ -607,6 +627,8 @@ private fun AppShell(
                             viewModel = vm,
                             onOpenWordDeck = { level -> navController.navigate(WordSetsRoute(level)) },
                             onOpen = { id -> navController.navigate(WordDetailRoute(id)) },
+                            onSwitchToKanji = { navigateToTopLevel(KanjiListRoute()) },
+                            onOpenCreatedDeck = { setId -> navController.navigate(CollectionDetailRoute(setId)) },
                         )
                     }
 
@@ -614,6 +636,23 @@ private fun AppShell(
                         val route = entry.toRoute<WordSetsRoute>()
                         val vm = rememberVm("word-sets-${route.level}") {
                             WordSetsViewModel(route.level, studyCatalog)
+                        }
+                        LaunchedEffect(vm, route.level) {
+                            vm.uiState
+                                .mapNotNull { (it as? com.kanjiforge.app.domain.WordDeckSetsState.Ready)?.totalWords }
+                                .distinctUntilChanged()
+                                .collect { totalWordsCount ->
+                                    studyCatalog.recordRecentActivity(
+                                        RecentActivityEntry(
+                                            id = "worddeck:${route.level}",
+                                            kind = RecentActivityKind.WORD_DECK,
+                                            title = "JLPT N${route.level} Words",
+                                            badge = "N${route.level}",
+                                            itemCount = totalWordsCount,
+                                            level = route.level,
+                                        ),
+                                    )
+                                }
                         }
                         WordSetsScreen(
                             viewModel = vm,
@@ -711,9 +750,26 @@ private fun AppShell(
                         val vm = rememberVm("study-sets-${route.family.name}-${route.level}") {
                             StudySetsViewModel(route.family, route.level, studyCatalog)
                         }
+                        LaunchedEffect(vm, route.family, route.level) {
+                            vm.uiState
+                                .mapNotNull { (it as? com.kanjiforge.app.domain.SequenceSetsState.Ready)?.totalKanji }
+                                .distinctUntilChanged()
+                                .collect { totalKanjiInDeck ->
+                                    studyCatalog.recordRecentActivity(
+                                        RecentActivityEntry(
+                                            id = "deck:${route.family.name}:${route.level}",
+                                            kind = RecentActivityKind.STUDY_DECK,
+                                            title = route.family.shortDeckTitle(route.level),
+                                            badge = route.family.levelLabel(route.level).take(4),
+                                            itemCount = totalKanjiInDeck,
+                                            familyName = route.family.name,
+                                            level = route.level,
+                                        ),
+                                    )
+                                }
+                        }
                         StudySetsScreen(
                             viewModel = vm,
-                            defaultQuizFocus = preferences.quizPrompt,
                             onOpenKanji = { code -> navController.navigate(KanjiDetailRoute(code)) },
                             onOpenReading = {
                                 navController.navigate(SentenceReaderRoute) { launchSingleTop = true }
@@ -731,6 +787,30 @@ private fun AppShell(
                     composable<StudySessionRoute> { entry ->
                         val route = entry.toRoute<StudySessionRoute>()
                         val spec = route.toSpec()
+                        if (spec is SessionSpec.SequenceSet) {
+                            DisposableEffect(spec.family, spec.level) {
+                                val enteredAt = container.clock.millis()
+                                onDispose {
+                                    val elapsed = (container.clock.millis() - enteredAt).coerceAtLeast(0L)
+                                    if (elapsed >= 1_000L) {
+                                        container.applicationScope.launch {
+                                            studyCatalog.recordRecentActivity(
+                                                RecentActivityEntry(
+                                                    id = "deck:${spec.family.name}:${spec.level}",
+                                                    kind = RecentActivityKind.STUDY_DECK,
+                                                    title = spec.family.shortDeckTitle(spec.level),
+                                                    badge = spec.family.levelLabel(spec.level).take(4),
+                                                    itemCount = spec.batchSize,
+                                                    familyName = spec.family.name,
+                                                    level = spec.level,
+                                                ),
+                                                addedStudyMillis = elapsed,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         val vm = rememberVm("study-session-${route.modeName}-${route.quizPromptName}-${route.specKind}-${route.code}-${route.setId}-${route.familyName}-${route.level}-${route.offset}-${route.batchSize}-${route.cramMode}") {
                             StudySessionViewModel(
                                 mode = route.mode,
@@ -766,6 +846,25 @@ private fun AppShell(
                         val vm = rememberVm("collection-detail-${route.setId}") {
                             CollectionDetailViewModel(route.setId, studyCatalog)
                         }
+                        LaunchedEffect(vm) {
+                            vm.uiState
+                                .mapNotNull { (it as? com.kanjiforge.app.domain.CollectionDetailState.Ready)?.set }
+                                .distinctUntilChanged { a, b ->
+                                    a.id == b.id && a.kanjiCount == b.kanjiCount && a.wordCount == b.wordCount
+                                }
+                                .collect { readySet ->
+                                    studyCatalog.recordRecentActivity(
+                                        RecentActivityEntry(
+                                            id = "collection:${readySet.id}",
+                                            kind = RecentActivityKind.COLLECTION,
+                                            title = readySet.name,
+                                            badge = "集",
+                                            itemCount = readySet.kanjiCount + readySet.wordCount,
+                                            setId = readySet.id,
+                                        ),
+                                    )
+                                }
+                        }
                         CollectionDetailScreen(
                             viewModel = vm,
                             defaultQuizFocus = preferences.quizPrompt,
@@ -790,14 +889,33 @@ private fun AppShell(
 
                     composable<KanaLibraryRoute> {
                         val vm = rememberVm("library-kana") { KanaLibraryViewModel(reference) }
+                        LaunchedEffect(vm) {
+                            vm.uiState
+                                .mapNotNull { (it.content as? com.kanjiforge.app.ui.library.StaticLibraryState.Ready)?.items }
+                                .distinctUntilChanged { a, b -> a.size == b.size }
+                                .collect { loadedKana ->
+                                    val activeCount = loadedKana.count { !it.archaic && !it.katakana }
+                                    studyCatalog.recordRecentActivity(
+                                        RecentActivityEntry(
+                                            id = "kana",
+                                            kind = RecentActivityKind.KANA,
+                                            title = "Kana charts",
+                                            badge = "カ",
+                                            itemCount = activeCount.coerceAtLeast(71),
+                                        ),
+                                    )
+                                }
+                        }
                         KanaLibraryScreen(
                             viewModel = vm,
-                            onStartPractice = { scriptFilter, mode, includeDakuten ->
+                            onStartPractice = { scriptFilter, mode, includeDakuten, selectedCharacters ->
                                 navController.navigate(
                                     KanaPracticeRoute(
                                         scriptName = scriptFilter.name,
                                         modeName = mode.name,
                                         includeDakuten = includeDakuten,
+                                        selectedChars = selectedCharacters.joinToString(","),
+                                        batchSize = selectedCharacters.size.coerceAtLeast(10),
                                     ),
                                 )
                             },
@@ -810,15 +928,34 @@ private fun AppShell(
                             .getOrDefault(KanaScriptFilter.HIRAGANA)
                         val mode = runCatching { KanaPracticeMode.valueOf(route.modeName) }
                             .getOrDefault(KanaPracticeMode.QUIZ)
-                        val vm = rememberVm("kana-practice-${route.scriptName}-${route.modeName}-${route.includeDakuten}") {
+                        val selectedSet = remember(route.selectedChars) {
+                            route.selectedChars.split(",").filter(String::isNotBlank).toSet()
+                        }
+                        val vm = rememberVm("kana-practice-${route.scriptName}-${route.modeName}-${route.includeDakuten}-${route.selectedChars.hashCode()}-${route.batchSize}") {
                             KanaPracticeViewModel(
                                 scriptFilter = scriptFilter,
                                 mode = mode,
                                 includeDakuten = route.includeDakuten,
+                                batchSize = route.batchSize,
+                                selectedCharacters = selectedSet,
                                 catalog = reference,
                                 store = container.studyStore,
                                 clock = container.clock,
                                 applicationScope = container.applicationScope,
+                                onSessionSaved = { durationMs ->
+                                    container.applicationScope.launch {
+                                        studyCatalog.recordRecentActivity(
+                                            RecentActivityEntry(
+                                                id = "kana",
+                                                kind = RecentActivityKind.KANA,
+                                                title = "Kana charts",
+                                                badge = "カ",
+                                                itemCount = selectedSet.size.takeIf { it > 0 } ?: 71,
+                                            ),
+                                            addedStudyMillis = durationMs,
+                                        )
+                                    }
+                                },
                             )
                         }
                         KanaPracticeScreen(
@@ -830,11 +967,73 @@ private fun AppShell(
 
                     composable<RadicalsLibraryRoute> {
                         val vm = rememberVm("library-radicals") { RadicalsLibraryViewModel(reference) }
+                        LaunchedEffect(vm) {
+                            vm.uiState
+                                .mapNotNull { (it.content as? com.kanjiforge.app.ui.library.StaticLibraryState.Ready)?.items?.size }
+                                .distinctUntilChanged()
+                                .collect { radicalCount ->
+                                    studyCatalog.recordRecentActivity(
+                                        RecentActivityEntry(
+                                            id = "radicals",
+                                            kind = RecentActivityKind.RADICALS,
+                                            title = "Radicals",
+                                            badge = "部",
+                                            itemCount = radicalCount,
+                                        ),
+                                    )
+                                }
+                        }
                         RadicalsLibraryScreen(
                             viewModel = vm,
                             onBrowseRadical = { radicalCode ->
                                 navController.navigate(KanjiListRoute(initialRadical = radicalCode))
                             },
+                            onStartPractice = { mode, selectedCodes ->
+                                navController.navigate(
+                                    RadicalPracticeRoute(
+                                        modeName = mode.name,
+                                        selectedCodes = selectedCodes.joinToString(","),
+                                    ),
+                                )
+                            },
+                        )
+                    }
+
+                    composable<RadicalPracticeRoute> { entry ->
+                        val route = entry.toRoute<RadicalPracticeRoute>()
+                        val mode = runCatching { RadicalPracticeMode.valueOf(route.modeName) }
+                            .getOrDefault(RadicalPracticeMode.QUIZ)
+                        val selectedCodes = remember(route.selectedCodes) {
+                            route.selectedCodes.split(",").mapNotNull { it.toIntOrNull() }.toSet()
+                        }
+                        val vm = rememberVm("radical-practice-${route.modeName}-${route.selectedCodes.hashCode()}") {
+                            RadicalPracticeViewModel(
+                                mode = mode,
+                                selectedCodes = selectedCodes,
+                                catalog = reference,
+                                store = container.studyStore,
+                                clock = container.clock,
+                                applicationScope = container.applicationScope,
+                                onSessionSaved = { durationMs ->
+                                    container.applicationScope.launch {
+                                        studyCatalog.recordRecentActivity(
+                                            RecentActivityEntry(
+                                                id = "radicals",
+                                                kind = RecentActivityKind.RADICALS,
+                                                title = "Radicals",
+                                                badge = "部",
+                                                itemCount = 265,
+                                            ),
+                                            addedStudyMillis = durationMs,
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                        RadicalPracticeScreen(
+                            viewModel = vm,
+                            registerExitHandler = { handler -> sessionExitHandler = handler },
+                            onExit = { navController.popBackStack() },
                         )
                     }
 
@@ -921,7 +1120,77 @@ private fun AppShell(
             }
         }
     }
+
+@Composable
+private fun DrawerContentHost(
+    drawerState: DrawerState,
+    studyCatalog: com.kanjiforge.app.domain.StudyCatalog,
+    currentRouteKey: AppRouteKey,
+    isLightTheme: Boolean,
+    onNavigateTopLevel: (Any) -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenJlptLevel: (Int) -> Unit,
+    onOpenAudioCommute: () -> Unit,
+    onStartDailySrs: () -> Unit,
+    onToggleDayMode: () -> Unit,
+) {
+    var everOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(drawerState.isOpen, drawerState.targetValue) {
+        if (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) {
+            everOpened = true
+        }
+    }
+    val drawerStats by if (everOpened) {
+        remember(studyCatalog) { studyCatalog.observeDrawerStats() }
+            .collectAsStateWithLifecycle(initialValue = DrawerStatsState())
+    } else {
+        remember { mutableStateOf(DrawerStatsState()) }
+    }
+    AppNavigationDrawerContent(
+        stats = drawerStats,
+        currentRouteKey = currentRouteKey,
+        isLightTheme = isLightTheme,
+        onNavigateTopLevel = onNavigateTopLevel,
+        onOpenFavorites = onOpenFavorites,
+        onOpenJlptLevel = onOpenJlptLevel,
+        onOpenAudioCommute = onOpenAudioCommute,
+        onStartDailySrs = onStartDailySrs,
+        onToggleDayMode = onToggleDayMode,
+    )
 }
+
+@Composable
+private fun TargetReachedObserver(
+    store: StudyStore,
+    context: Context,
+    enabled: Boolean,
+    dailyTargetMinutes: Int,
+) {
+    if (!enabled) return
+    val sessions by store.sessions.collectAsStateWithLifecycle(initialValue = emptyList())
+    var targetNotifiedDate by rememberSaveable { mutableStateOf("") }
+    var targetTrackerReady by remember { mutableStateOf(false) }
+
+    LaunchedEffect(sessions, dailyTargetMinutes) {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val todayKey = today.toString()
+        val todayMillis = sessions
+            .filter { s -> Instant.ofEpochMilli(s.finishedAt).atZone(zone).toLocalDate() == today }
+            .sumOf { s -> (s.finishedAt - s.startedAt).coerceAtLeast(0L) }
+        val targetMillis = dailyTargetMinutes.coerceAtLeast(1) * 60_000L
+        if (!targetTrackerReady) {
+            if (todayMillis >= targetMillis) {
+                targetNotifiedDate = todayKey
+            }
+            targetTrackerReady = true
+            return@LaunchedEffect
+        }
+        if (todayMillis >= targetMillis && targetNotifiedDate != todayKey) {
+            targetNotifiedDate = todayKey
+            StudyReminderReceiver.postTargetReachedNotification(context, dailyTargetMinutes)
+        }
+    }
 }
 
 @Composable
@@ -930,9 +1199,9 @@ private fun CenteredContent(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    BoxWithConstraints(modifier) {
+    Box(modifier = modifier, contentAlignment = Alignment.TopCenter) {
         Box(
-            modifier = Modifier.widthIn(max = maxWidth).fillMaxWidth().fillMaxHeight().align(Alignment.TopCenter),
+            modifier = Modifier.widthIn(max = maxWidth).fillMaxWidth().fillMaxHeight(),
         ) {
             content()
         }
@@ -970,6 +1239,7 @@ private fun NavDestination.toAppRouteKey(): AppRouteKey = when {
     hasRoute<KanaLibraryRoute>() -> AppRouteKey.KANA_LIBRARY
     hasRoute<KanaPracticeRoute>() -> AppRouteKey.KANA_PRACTICE
     hasRoute<RadicalsLibraryRoute>() -> AppRouteKey.RADICALS_LIBRARY
+    hasRoute<RadicalPracticeRoute>() -> AppRouteKey.RADICAL_PRACTICE
     hasRoute<OutlierLibraryRoute>() -> AppRouteKey.OUTLIER_LIBRARY
     hasRoute<TextAnalyzerRoute>() -> AppRouteKey.TEXT_ANALYZER
     hasRoute<SentenceReaderRoute>() -> AppRouteKey.SENTENCE_READER

@@ -1,8 +1,8 @@
 package com.kanjiforge.app.ui.navigation
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -45,12 +46,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kanjiforge.app.data.reference.model.StudySequenceFamily
 import com.kanjiforge.app.domain.DrawerStatsState
 import com.kanjiforge.app.domain.GuidedStudyMetrics
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
+
+private val JLPT_DRAWER_ROWS = listOf(
+    Triple(5, "N5", "Beginner"),
+    Triple(4, "N4", "Basic"),
+    Triple(3, "N3", "Intermediate"),
+    Triple(2, "N2", "Advanced"),
+    Triple(1, "N1", "Expert"),
+)
 
 @Composable
 fun AppNavigationDrawerContent(
@@ -60,6 +68,8 @@ fun AppNavigationDrawerContent(
     onNavigateTopLevel: (Any) -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenJlptLevel: (Int) -> Unit,
+    onOpenAudioCommute: () -> Unit = {},
+    onStartDailySrs: () -> Unit = {},
     onToggleDayMode: () -> Unit,
 ) {
     val colors = KanjiForgeTheme.colors
@@ -74,7 +84,7 @@ fun AppNavigationDrawerContent(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 20.dp),
         ) {
-            item(key = "drawer-header") {
+            item(key = "drawer-header", contentType = "drawer-header") {
                 DrawerStatsHeader(
                     stats = stats,
                     onClick = {
@@ -84,20 +94,30 @@ fun AppNavigationDrawerContent(
                 )
             }
 
-            item(key = "divider-top") {
+            item(key = "divider-top", contentType = "drawer-divider") {
                 DrawerSectionDivider()
             }
 
-            item(key = "drawer-group-core") {
+            item(key = "drawer-group-core", contentType = "drawer-group") {
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    DrawerMenuRow(
+                        label = "Home",
+                        icon = Icons.Outlined.Home,
+                        badgeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        selected = selection == AppRouteKey.TODAY,
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            onNavigateTopLevel(TodayRoute)
+                        },
+                    )
                     DrawerMenuRow(
                         label = "Search",
                         icon = Icons.Outlined.Search,
                         badgeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        selected = selection == AppRouteKey.KANJI_LIST,
+                        selected = selection == AppRouteKey.WORD_LIST || selection == AppRouteKey.KANJI_LIST,
                         onClick = {
                             haptics(KanjiHaptic.TICK)
-                            onNavigateTopLevel(KanjiListRoute())
+                            onNavigateTopLevel(WordListRoute)
                         },
                     )
                     DrawerMenuRow(
@@ -156,20 +176,13 @@ fun AppNavigationDrawerContent(
                 }
             }
 
-            item(key = "divider-jlpt") {
+            item(key = "divider-jlpt", contentType = "drawer-divider") {
                 DrawerSectionDivider()
             }
 
-            item(key = "drawer-group-jlpt") {
-                val jlptRows = listOf(
-                    Triple(5, "N5", "Beginner"),
-                    Triple(4, "N4", "Basic"),
-                    Triple(3, "N3", "Intermediate"),
-                    Triple(2, "N2", "Advanced"),
-                    Triple(1, "N1", "Expert"),
-                )
+            item(key = "drawer-group-jlpt", contentType = "drawer-group") {
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    jlptRows.forEach { (level, codeLabel, title) ->
+                    JLPT_DRAWER_ROWS.forEach { (level, codeLabel, title) ->
                         val count = stats.jlptCounts[level] ?: 0
                         DrawerMenuRow(
                             label = title,
@@ -197,11 +210,11 @@ fun AppNavigationDrawerContent(
                 }
             }
 
-            item(key = "divider-preferences") {
+            item(key = "divider-preferences", contentType = "drawer-divider") {
                 DrawerSectionDivider()
             }
 
-            item(key = "drawer-group-preferences") {
+            item(key = "drawer-group-preferences", contentType = "drawer-group") {
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     DrawerMenuRow(
                         label = "Kanji sequence",
@@ -236,20 +249,20 @@ fun AppNavigationDrawerContent(
                 }
             }
 
-            item(key = "divider-tools") {
+            item(key = "divider-tools", contentType = "drawer-divider") {
                 DrawerSectionDivider()
             }
 
-            item(key = "drawer-group-tools") {
+            item(key = "drawer-group-tools", contentType = "drawer-group") {
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     DrawerMenuRow(
                         label = "Guided Study",
                         badgeText = "SRS",
                         badgeBackground = colors.modeWritingAccent,
-                        selected = selection == AppRouteKey.TODAY,
+                        selected = currentRouteKey == AppRouteKey.STUDY_SESSION,
                         onClick = {
                             haptics(KanjiHaptic.TICK)
-                            onNavigateTopLevel(TodayRoute)
+                            onStartDailySrs()
                         },
                     )
                     DrawerMenuRow(
@@ -273,16 +286,6 @@ fun AppNavigationDrawerContent(
                         },
                     )
                     DrawerMenuRow(
-                        label = "Words",
-                        badgeText = "語",
-                        badgeBackground = MaterialTheme.colorScheme.secondary,
-                        selected = selection == AppRouteKey.WORD_LIST,
-                        onClick = {
-                            haptics(KanjiHaptic.TICK)
-                            onNavigateTopLevel(WordListRoute)
-                        },
-                    )
-                    DrawerMenuRow(
                         label = "Text Analyzer",
                         badgeText = "文",
                         badgeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -300,6 +303,16 @@ fun AppNavigationDrawerContent(
                         onClick = {
                             haptics(KanjiHaptic.TICK)
                             onNavigateTopLevel(KanjiWallRoute)
+                        },
+                    )
+                    DrawerMenuRow(
+                        label = "Audio Commute",
+                        badgeText = "聴",
+                        badgeBackground = colors.modeQuizAccent,
+                        selected = false,
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            onOpenAudioCommute()
                         },
                     )
                 }
@@ -376,23 +389,27 @@ private fun DottedStatRow(label: String, value: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Canvas(
+        Spacer(
             modifier = Modifier
                 .weight(1f)
-                .height(6.dp),
-        ) {
-            val y = size.height / 2f
-            var x = 2f
-            val step = 10f
-            while (x < size.width - 2f) {
-                drawCircle(
-                    color = dotColor,
-                    radius = 1.4f,
-                    center = Offset(x, y),
-                )
-                x += step
-            }
-        }
+                .height(6.dp)
+                .drawWithCache {
+                    val y = size.height / 2f
+                    val step = 10f
+                    val endX = size.width - 2f
+                    onDrawBehind {
+                        var x = 2f
+                        while (x < endX) {
+                            drawCircle(
+                                color = dotColor,
+                                radius = 1.4f,
+                                center = Offset(x, y),
+                            )
+                            x += step
+                        }
+                    }
+                },
+        )
         Text(
             text = value,
             style = MaterialTheme.typography.labelLarge,

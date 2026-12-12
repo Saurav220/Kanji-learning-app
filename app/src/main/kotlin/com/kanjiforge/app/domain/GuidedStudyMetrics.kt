@@ -6,6 +6,9 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 import kotlin.math.roundToInt
 
 data class GuidedLevelSummary(
@@ -47,6 +50,22 @@ data class DrawerStatsState(
     val daysStudied: Int = 0,
     val jlptCounts: Map<Int, Int> = emptyMap(),
     val otherKanjiCount: Int = 0,
+)
+
+data class StreakMapDay(
+    val date: LocalDate,
+    val reviewCount: Int,
+    val studyMillis: Long,
+    val isToday: Boolean,
+) {
+    val hasActivity: Boolean
+        get() = reviewCount > 0 || studyMillis > 0L
+}
+
+data class StreakMapState(
+    val currentStreakDays: Int = 0,
+    val lastStudiedLabel: String = "—",
+    val days: List<StreakMapDay> = emptyList(),
 )
 
 object GuidedStudyMetrics {
@@ -171,6 +190,113 @@ object GuidedStudyMetrics {
         return if (minutes == 0L) "${hours}時間" else "${hours}時間${minutes}分"
     }
 
+    fun formatRecentActivitySubtitle(
+        totalStudyMillis: Long,
+        lastVisitedAt: Long,
+        today: LocalDate,
+        zone: ZoneId,
+    ): String {
+        val duration = formatJapaneseStudyDuration(totalStudyMillis)
+        val recency = if (lastVisitedAt <= 0L) {
+            "No history"
+        } else {
+            val visitedDate = Instant.ofEpochMilli(lastVisitedAt).atZone(zone).toLocalDate()
+            val days = ChronoUnit.DAYS.between(visitedDate, today)
+            when {
+                days <= 0L -> "Today"
+                days == 1L -> "Yesterday"
+                days in 2L..6L -> "${days}d ago"
+                else -> visitedDate.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))
+            }
+        }
+        return "$duration - $recency"
+    }
+
+    fun computeStreakMap(
+        reviews: List<ReviewRecord>,
+        sessions: List<SessionRecord>,
+        today: LocalDate,
+        zone: ZoneId,
+        dayCount: Int = 28,
+        minStudyMillisPerDay: Long = 0L,
+    ): StreakMapState {
+        val reviewDates = mutableMapOf<LocalDate, Int>()
+        val durationByDate = mutableMapOf<LocalDate, Long>()
+
+        sessions.forEach { session ->
+            val date = Instant.ofEpochMilli(session.finishedAt).atZone(zone).toLocalDate()
+            if (!date.isAfter(today)) {
+                reviewDates[date] = (reviewDates[date] ?: 0) + session.total.coerceAtLeast(0)
+                val dur = (session.finishedAt - session.startedAt).coerceAtLeast(0L)
+                durationByDate[date] = (durationByDate[date] ?: 0L) + dur
+            }
+        }
+        reviews.forEach { review ->
+            val date = Instant.ofEpochMilli(review.lastReviewedAt).atZone(zone).toLocalDate()
+            if (!date.isAfter(today)) {
+                reviewDates.putIfAbsent(date, 1)
+            }
+        }
+
+        val activeDates = buildSet {
+            if (minStudyMillisPerDay > 0L) {
+                durationByDate.forEach { (d, ms) ->
+                    if (ms >= minStudyMillisPerDay) add(d)
+                }
+            } else {
+                reviewDates.forEach { (d, count) -> if (count > 0) add(d) }
+                durationByDate.forEach { (d, ms) -> if (ms > 0L) add(d) }
+            }
+        }
+
+        val start = today.minusDays((dayCount - 1).toLong())
+        val days = (0 until dayCount).map { offset ->
+            val date = start.plusDays(offset.toLong())
+            StreakMapDay(
+                date = date,
+                reviewCount = reviewDates[date] ?: 0,
+                studyMillis = durationByDate[date] ?: 0L,
+                isToday = date == today,
+            )
+        }
+
+        val streakAnchor = when {
+            today in activeDates -> today
+            today.minusDays(1) in activeDates -> today.minusDays(1)
+            else -> null
+        }
+        var currentStreak = 0
+        streakAnchor?.let { anchor ->
+            var cursor = anchor
+            while (cursor in activeDates) {
+                currentStreak += 1
+                cursor = cursor.minusDays(1)
+            }
+        }
+
+        val latestDate = activeDates.maxOrNull()
+        val lastStudiedLabel = when {
+            latestDate == null -> "—"
+            latestDate == today -> "今日"
+            latestDate == today.minusDays(1) -> "昨日"
+            else -> "${ChronoUnit.DAYS.between(latestDate, today).coerceAtLeast(2L)}日前"
+        }
+
+        return StreakMapState(
+            currentStreakDays = currentStreak,
+            lastStudiedLabel = lastStudiedLabel,
+            days = days,
+        )
+    }
+
+    fun formatStreakDaySummary(day: StreakMapDay): String {
+        if (!day.hasActivity) return "No study history"
+        val parts = mutableListOf<String>()
+        if (day.reviewCount > 0) parts += "${day.reviewCount} studied"
+        if (day.studyMillis >= 1_000L) parts += formatJapaneseStudyDuration(day.studyMillis)
+        return parts.joinToString(" · ")
+    }
+
     private fun japaneseWeekdayKanji(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
         DayOfWeek.MONDAY -> "月"
         DayOfWeek.TUESDAY -> "火"
@@ -179,5 +305,67 @@ object GuidedStudyMetrics {
         DayOfWeek.FRIDAY -> "金"
         DayOfWeek.SATURDAY -> "土"
         DayOfWeek.SUNDAY -> "日"
+    }
+}
+
+object RecentActivityCodec {
+    private const val FIELD_SEP = "\u001F"
+    private const val RECORD_SEP = "\u001E"
+
+    private fun sanitize(value: String): String = value
+        .replace(FIELD_SEP, " ")
+        .replace(RECORD_SEP, " ")
+
+    fun encode(entries: List<RecentActivityEntry>): String = entries.joinToString(RECORD_SEP) { entry ->
+        listOf(
+            sanitize(entry.id),
+            entry.kind.name,
+            sanitize(entry.title),
+            sanitize(entry.badge),
+            entry.itemCount.toString(),
+            entry.totalStudyMillis.toString(),
+            entry.lastVisitedAt.toString(),
+            sanitize(entry.familyName.orEmpty()),
+            entry.level?.toString().orEmpty(),
+            sanitize(entry.setId.orEmpty()),
+        ).joinToString(FIELD_SEP)
+    }
+
+    fun decode(raw: String): List<RecentActivityEntry> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(RECORD_SEP).mapNotNull { line ->
+            val parts = line.split(FIELD_SEP)
+            if (parts.size < 7) return@mapNotNull null
+            val kind = runCatching { RecentActivityKind.valueOf(parts[1]) }.getOrNull() ?: return@mapNotNull null
+            RecentActivityEntry(
+                id = parts[0],
+                kind = kind,
+                title = parts[2],
+                badge = parts[3],
+                itemCount = parts[4].toIntOrNull() ?: 0,
+                totalStudyMillis = parts[5].toLongOrNull() ?: 0L,
+                lastVisitedAt = parts[6].toLongOrNull() ?: 0L,
+                familyName = parts.getOrNull(7)?.takeIf(String::isNotBlank),
+                level = parts.getOrNull(8)?.toIntOrNull(),
+                setId = parts.getOrNull(9)?.takeIf(String::isNotBlank),
+            )
+        }
+    }
+
+    fun mergeActivity(
+        existing: List<RecentActivityEntry>,
+        entry: RecentActivityEntry,
+        addedStudyMillis: Long,
+        nowMillis: Long,
+        maxEntries: Int = 6,
+    ): List<RecentActivityEntry> {
+        val previous = existing.firstOrNull { it.id == entry.id }
+        val updated = entry.copy(
+            totalStudyMillis = ((previous?.totalStudyMillis ?: 0L) + addedStudyMillis.coerceAtLeast(0L)).coerceAtLeast(0L),
+            lastVisitedAt = maxOf(previous?.lastVisitedAt ?: 0L, entry.lastVisitedAt, nowMillis),
+        )
+        return (listOf(updated) + existing.filterNot { it.id == entry.id })
+            .sortedByDescending { it.lastVisitedAt }
+            .take(maxEntries)
     }
 }

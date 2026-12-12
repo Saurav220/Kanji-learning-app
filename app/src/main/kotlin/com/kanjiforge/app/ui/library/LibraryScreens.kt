@@ -1,8 +1,13 @@
 package com.kanjiforge.app.ui.library
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,27 +20,38 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,12 +60,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -175,7 +198,15 @@ class RadicalsLibraryViewModel(private val reference: ReferenceCatalog) : ViewMo
                             item.meaning.contains(needle, ignoreCase = true) ||
                             item.reading.contains(needle, ignoreCase = true)
                     }
-                    StaticLibraryState.Ready(filtered)
+                    StaticLibraryState.Ready(
+                        filtered.sortedWith(
+                            compareBy<RadicalSummary>(
+                                { it.strokeCount ?: Int.MAX_VALUE },
+                                { it.sequence ?: Int.MAX_VALUE },
+                                { it.code },
+                            ),
+                        ),
+                    )
                 }
             }
             RadicalsLibraryUiState(query = q, content = content)
@@ -289,175 +320,341 @@ class OutlierLibraryViewModel(private val reference: ReferenceCatalog) : ViewMod
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun KanaLibraryScreen(
     viewModel: KanaLibraryViewModel,
-    onStartPractice: (KanaScriptFilter, KanaPracticeMode, Boolean) -> Unit = { _, _, _ -> },
+    onStartPractice: (KanaScriptFilter, KanaPracticeMode, Boolean, List<String>) -> Unit = { _, _, _, _ -> },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val state = uiState.content
-    val query = uiState.query
-    val scriptFilter = uiState.scriptFilter
     val haptics = rememberKanjiHaptics()
     val colors = KanjiForgeTheme.colors
-    var selectedKana by remember { mutableStateOf<KanaSummary?>(null) }
-    var includeDakuten by remember { mutableStateOf(false) }
-    val chipColors = FilterChipDefaults.filterChipColors(
-        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    )
 
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 62.dp),
-        modifier = Modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "kana-heading", span = { GridItemSpan(maxLineSpan) }) {
-            ScreenHeading(
-                "REFERENCE LIBRARY",
-                "Kana charts",
-                "Tap any character to inspect stroke order and hear pronunciation.",
-            )
-        }
-        item(key = "kana-search", span = { GridItemSpan(maxLineSpan) }) {
-            SearchBarField(
-                value = query,
-                onValueChange = viewModel::onQueryChange,
-                placeholder = "Search kana, reading, or example",
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        item(key = "kana-filters", span = { GridItemSpan(maxLineSpan) }) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = scriptFilter == KanaScriptFilter.ALL,
-                    onClick = {
-                        haptics(KanjiHaptic.TICK)
-                        viewModel.selectScript(KanaScriptFilter.ALL)
-                    },
-                    colors = chipColors,
-                    label = { Text("All") },
-                )
-                FilterChip(
-                    selected = scriptFilter == KanaScriptFilter.HIRAGANA,
-                    onClick = {
-                        haptics(KanjiHaptic.TICK)
-                        viewModel.selectScript(KanaScriptFilter.HIRAGANA)
-                    },
-                    colors = chipColors,
-                    label = { Text("Hiragana") },
-                )
-                FilterChip(
-                    selected = scriptFilter == KanaScriptFilter.KATAKANA,
-                    onClick = {
-                        haptics(KanjiHaptic.TICK)
-                        viewModel.selectScript(KanaScriptFilter.KATAKANA)
-                    },
-                    colors = chipColors,
-                    label = { Text("Katakana") },
-                )
-            }
-        }
-        item(key = "kana-practice-card", span = { GridItemSpan(maxLineSpan) }) {
-            ForgeCard {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Practice kana", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        FilterChip(
-                            selected = includeDakuten,
+    var chartScript by rememberSaveable { mutableStateOf(KanaChartScript.HIRAGANA) }
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedChars by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hideHints by rememberSaveable { mutableStateOf(false) }
+    var inspectedKana by remember { mutableStateOf<KanaSummary?>(null) }
+    var showStudyMenu by remember { mutableStateOf(false) }
+
+    val allKana = (state as? StaticLibraryState.Ready)?.items.orEmpty()
+    val chartRows = remember(allKana, chartScript) {
+        buildKanaChartRows(allKana, chartScript)
+    }
+    val visibleCharacters = remember(allKana, chartScript) {
+        resolveKanaStudyCharacters(allKana, chartScript, emptySet())
+    }
+    val selectedInVisible = remember(visibleCharacters, selectedChars) {
+        visibleCharacters.filter { it in selectedChars }
+    }
+    val studyCharacters = remember(visibleCharacters, selectedInVisible) {
+        selectedInVisible.ifEmpty { visibleCharacters }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        // Compact chart controls bar (selection toggle + hint visibility toggle)
+        Surface(
+            color = colors.topBarContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (selectionMode) {
+                        Text(
+                            text = if (selectedInVisible.isEmpty()) "Select kana to study" else "${selectedInVisible.size} selected",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f).padding(start = 4.dp),
+                        )
+                        TextButton(
                             onClick = {
                                 haptics(KanjiHaptic.TICK)
-                                includeDakuten = !includeDakuten
+                                selectedChars = if (selectedInVisible.size == visibleCharacters.size) {
+                                    emptySet()
+                                } else {
+                                    visibleCharacters.toSet()
+                                }
                             },
-                            colors = chipColors,
-                            label = { Text("Include dakuten") },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(if (selectedInVisible.size == visibleCharacters.size) "None" else "All")
+                        }
+                    } else {
+                        Text(
+                            text = "Tap any kana to inspect · hold to select",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f).padding(start = 4.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                haptics(KanjiHaptic.TAP)
-                                onStartPractice(scriptFilter, KanaPracticeMode.QUIZ, includeDakuten)
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                        ) { Text("Kana quiz") }
-                        androidx.compose.material3.OutlinedButton(
-                            onClick = {
-                                haptics(KanjiHaptic.TAP)
-                                onStartPractice(scriptFilter, KanaPracticeMode.WRITING, includeDakuten)
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                        ) { Text("Write kana") }
+                    IconButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            selectionMode = !selectionMode
+                            if (!selectionMode) selectedChars = emptySet()
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (selectionMode) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                            contentDescription = "Toggle multi-select kana",
+                            tint = if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            hideHints = !hideHints
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (hideHints) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (hideHints) "Show romaji and counterpart" else "Hide romaji and counterpart",
+                            tint = if (hideHints) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
+                HorizontalDivider(thickness = 0.75.dp, color = colors.dockBorder.copy(alpha = 0.55f))
             }
         }
 
-        when (val current = state) {
-            StaticLibraryState.Loading -> {
-                item(key = "kana-loading", span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (val current = state) {
+                StaticLibraryState.Loading -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                 }
-            }
-            is StaticLibraryState.Error -> {
-                item(key = "kana-error", span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                is StaticLibraryState.Error -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text(current.message, color = MaterialTheme.colorScheme.error)
-                        Button(onClick = viewModel::retry, shape = RoundedCornerShape(12.dp), modifier = Modifier.heightIn(min = 48.dp)) {
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = viewModel::retry, shape = RoundedCornerShape(10.dp)) {
                             Text("Retry")
                         }
                     }
                 }
-            }
-            is StaticLibraryState.Ready -> {
-                if (current.items.isEmpty()) {
-                    item(key = "kana-empty", span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyMessage("No entries found", "Try another query or script filter.")
-                    }
-                } else {
-                    gridItems(current.items, key = { "kana-${it.character}" }, contentType = { "kana-cell" }) { item ->
-                        ForgeCard(
-                            onClick = { selectedKana = item },
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 70.dp).padding(horizontal = 4.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
+                is StaticLibraryState.Ready -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        itemsIndexed(
+                            items = chartRows,
+                            key = { index, row ->
+                                val firstChar = row.firstOrNull { it != null }?.primary?.character ?: "empty"
+                                "kana-row-$index-$firstChar"
+                            },
+                            contentType = { _, _ -> "kana-row" },
+                        ) { _, row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(
-                                    item.character,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Text(
-                                    item.reading,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.Center,
-                                )
+                                row.forEach { cell ->
+                                    if (cell == null) {
+                                        Spacer(Modifier.weight(1f))
+                                    } else {
+                                        val isSelected = cell.primary.character in selectedChars
+                                        val containerColor = if (isSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        }
+                                        val borderColor = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            colors.cardBorder.copy(alpha = 0.75f)
+                                        }
+                                        val borderWidth = if (isSelected) 1.5.dp else 0.75.dp
+
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = containerColor,
+                                            border = BorderStroke(borderWidth, borderColor),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 58.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        haptics(KanjiHaptic.TICK)
+                                                        if (selectionMode) {
+                                                            val ch = cell.primary.character
+                                                            selectedChars = if (ch in selectedChars) selectedChars - ch else selectedChars + ch
+                                                        } else {
+                                                            inspectedKana = cell.primary
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        haptics(KanjiHaptic.CONFIRM)
+                                                        selectionMode = true
+                                                        val ch = cell.primary.character
+                                                        selectedChars = if (ch in selectedChars) selectedChars - ch else selectedChars + ch
+                                                    },
+                                                ),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center,
+                                            ) {
+                                                Text(
+                                                    text = cell.primary.character,
+                                                    fontFamily = FontFamily.Serif,
+                                                    fontSize = 26.sp,
+                                                    lineHeight = 30.sp,
+                                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                                if (!hideHints) {
+                                                    Spacer(Modifier.width(5.dp))
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.Center,
+                                                    ) {
+                                                        cell.secondary?.let { sec ->
+                                                            Text(
+                                                                text = sec.character,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isSelected) {
+                                                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                                },
+                                                                maxLines = 1,
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = cell.primary.reading,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (isSelected) {
+                                                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            },
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        item(key = "kana-spacer", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(16.dp)) }
+
+        // Sticky bottom script-swap + STUDY dock matching the screenshot
+        Surface(
+            color = colors.dockContainer,
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                HorizontalDivider(thickness = 0.75.dp, color = colors.dockBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = allKana.isNotEmpty()) {
+                                haptics(KanjiHaptic.TICK)
+                                chartScript = chartScript.next()
+                                selectedChars = emptySet()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SwapVert,
+                            contentDescription = "Switch script",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Column {
+                            Text(
+                                text = chartScript.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = if (selectedInVisible.isNotEmpty()) {
+                                    "${selectedInVisible.size} selected"
+                                } else {
+                                    "${visibleCharacters.size} kana"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (selectedInVisible.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            showStudyMenu = true
+                        },
+                        enabled = visibleCharacters.isNotEmpty(),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                    ) {
+                        Text("STUDY", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
     }
 
-    selectedKana?.let { kana ->
+    if (showStudyMenu) {
+        val countLabel = if (selectedInVisible.isNotEmpty()) {
+            "${selectedInVisible.size} selected"
+        } else {
+            "${visibleCharacters.size} kana"
+        }
+        LibraryStudyMenuDialog(
+            title = "${chartScript.label} ($countLabel)",
+            onFlashcards = {
+                showStudyMenu = false
+                onStartPractice(chartScript.toPracticeFilter(), KanaPracticeMode.FLASHCARDS, true, studyCharacters)
+            },
+            onQuiz = {
+                showStudyMenu = false
+                onStartPractice(chartScript.toPracticeFilter(), KanaPracticeMode.QUIZ, true, studyCharacters)
+            },
+            onWriting = {
+                showStudyMenu = false
+                onStartPractice(chartScript.toPracticeFilter(), KanaPracticeMode.WRITING, true, studyCharacters)
+            },
+            onDismiss = { showStudyMenu = false },
+        )
+    }
+
+    inspectedKana?.let { kana ->
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { selectedKana = null },
+            onDismissRequest = { inspectedKana = null },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
@@ -541,81 +738,586 @@ fun KanaLibraryScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun RadicalsLibraryScreen(
     viewModel: RadicalsLibraryViewModel,
     onBrowseRadical: (Int) -> Unit = {},
+    onStartPractice: (RadicalPracticeMode, List<Int>) -> Unit = { _, _ -> },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val state = uiState.content
     val query = uiState.query
+    val haptics = rememberKanjiHaptics()
+    val colors = KanjiForgeTheme.colors
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item(key = "radicals-heading") {
-            ScreenHeading("REFERENCE LIBRARY", "Radicals", "Tap any radical to browse matching kanji.")
-        }
-        item(key = "radicals-search") {
-            SearchBarField(
-                value = query,
-                onValueChange = viewModel::onQueryChange,
-                placeholder = "Search radical, meaning, or reading",
-                modifier = Modifier.fillMaxWidth(),
-            )
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedCodes by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var hideHints by rememberSaveable { mutableStateOf(false) }
+    var inspectedRadical by remember { mutableStateOf<RadicalSummary?>(null) }
+    var showStudyMenu by remember { mutableStateOf(false) }
+
+    val allRadicals = (state as? StaticLibraryState.Ready)?.items.orEmpty()
+    val strokeGroups = remember(allRadicals) { groupRadicalsByStrokeCount(allRadicals) }
+    val visibleCodes = remember(allRadicals) { allRadicals.map { it.code }.toSet() }
+    val selectedVisible = remember(allRadicals, selectedCodes) {
+        allRadicals.map { it.code }.filter { it in selectedCodes }
+    }
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        // Search + Multi-select + Hint-visibility toolbar
+        Surface(
+            color = colors.topBarContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SearchBarField(
+                        value = query,
+                        onValueChange = viewModel::onQueryChange,
+                        placeholder = "Search radical, meaning, or reading",
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            selectionMode = !selectionMode
+                            if (!selectionMode) selectedCodes = emptySet()
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (selectionMode) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                            contentDescription = "Toggle multi-select radicals",
+                            tint = if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            hideHints = !hideHints
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (hideHints) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (hideHints) "Show meanings and readings" else "Hide meanings and readings",
+                            tint = if (hideHints) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (selectionMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (selectedVisible.isEmpty()) "Tap radicals to select" else "${selectedVisible.size} selected",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                haptics(KanjiHaptic.TICK)
+                                selectedCodes = if (selectedVisible.size == visibleCodes.size) {
+                                    emptySet()
+                                } else {
+                                    visibleCodes
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        ) {
+                            Text(if (selectedVisible.size == visibleCodes.size) "Clear all" else "Select all")
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.75.dp, color = colors.dockBorder.copy(alpha = 0.55f))
+            }
         }
 
-        when (val current = state) {
-            StaticLibraryState.Loading -> {
-                item(key = "radicals-loading") {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val columns = if (maxWidth >= 700.dp) 5 else 4
+            val groupedRows = remember(strokeGroups, columns) {
+                strokeGroups.map { group -> group to group.radicals.chunked(columns) }
+            }
+            when (val current = state) {
+                StaticLibraryState.Loading -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                 }
-            }
-            is StaticLibraryState.Error -> {
-                item(key = "radicals-error") {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                is StaticLibraryState.Error -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text(current.message, color = MaterialTheme.colorScheme.error)
-                        Button(onClick = viewModel::retry, shape = RoundedCornerShape(12.dp), modifier = Modifier.heightIn(min = 48.dp)) {
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = viewModel::retry, shape = RoundedCornerShape(10.dp)) {
                             Text("Retry")
                         }
                     }
                 }
-            }
-            is StaticLibraryState.Ready -> {
-                if (current.items.isEmpty()) {
-                    item(key = "radicals-empty") { EmptyMessage("No radicals found", "Try another search term.") }
-                } else {
-                    items(current.items, key = { "radical-${it.code}" }, contentType = { "radical-card" }) { item ->
-                        ForgeCard(onClick = { onBrowseRadical(item.code) }) {
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                KanjiGlyphBadge(glyph = item.character.ifBlank { "·" }, size = 50.dp)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(item.meaning.ifBlank { "Meaning unavailable" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                is StaticLibraryState.Ready -> {
+                    if (current.items.isEmpty()) {
+                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            EmptyMessage("No radicals found", "Try another search term.")
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            groupedRows.forEach { (group, chunked) ->
+                                val groupCodes = group.radicals.map { it.code }
+                                val allGroupSelected = groupCodes.isNotEmpty() && groupCodes.all { it in selectedCodes }
+
+                                item(
+                                    key = "rad-header-${group.strokeCount}",
+                                    contentType = "radical-group-header",
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        item.reading.takeIf(String::isNotBlank)?.let { MetaPill(it) }
-                                        item.strokeCount?.let { MetaPill("$it strokes") }
-                                        item.sequence?.let { MetaPill("No. $it") }
+                                        Text(
+                                            text = group.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "${group.radicals.size}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        if (selectionMode) {
+                                            TextButton(
+                                                onClick = {
+                                                    haptics(KanjiHaptic.TICK)
+                                                    selectedCodes = if (allGroupSelected) {
+                                                        selectedCodes - groupCodes.toSet()
+                                                    } else {
+                                                        selectedCodes + groupCodes
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (allGroupSelected) "Deselect group" else "Select group",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                itemsIndexed(
+                                    items = chunked,
+                                    key = { rowIndex, row -> "rad-${group.strokeCount}-$rowIndex-${row.first().code}" },
+                                    contentType = { _, _ -> "radical-row" },
+                                ) { _, row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        row.forEach { radical ->
+                                            val isSelected = radical.code in selectedCodes
+                                            val containerColor = if (isSelected) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                            }
+                                            val borderColor = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                colors.cardBorder.copy(alpha = 0.75f)
+                                            }
+                                            val borderWidth = if (isSelected) 1.5.dp else 0.75.dp
+
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = containerColor,
+                                                border = BorderStroke(borderWidth, borderColor),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = if (hideHints) 64.dp else 86.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            haptics(KanjiHaptic.TICK)
+                                                            if (selectionMode) {
+                                                                selectedCodes = if (isSelected) {
+                                                                    selectedCodes - radical.code
+                                                                } else {
+                                                                    selectedCodes + radical.code
+                                                                }
+                                                            } else {
+                                                                inspectedRadical = radical
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            haptics(KanjiHaptic.CONFIRM)
+                                                            selectionMode = true
+                                                            selectedCodes = if (isSelected) {
+                                                                selectedCodes - radical.code
+                                                            } else {
+                                                                selectedCodes + radical.code
+                                                            }
+                                                        },
+                                                    ),
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center,
+                                                ) {
+                                                    Text(
+                                                        text = radical.character.ifBlank { "·" },
+                                                        fontFamily = FontFamily.Serif,
+                                                        fontSize = 28.sp,
+                                                        lineHeight = 32.sp,
+                                                        color = if (isSelected) {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        },
+                                                        textAlign = TextAlign.Center,
+                                                    )
+                                                    if (!hideHints) {
+                                                        val subtitleText = radical.meaning
+                                                            .ifBlank { radical.reading }
+                                                        if (subtitleText.isNotBlank()) {
+                                                            Spacer(Modifier.height(4.dp))
+                                                            Text(
+                                                                text = subtitleText,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isSelected) {
+                                                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                                },
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                textAlign = TextAlign.Center,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        repeat(columns - row.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
+                            item(key = "radicals-spacer") { Spacer(Modifier.height(12.dp)) }
                         }
                     }
                 }
             }
         }
-        item(key = "radicals-spacer") { Spacer(Modifier.height(16.dp)) }
+
+        // Sticky bottom Radicals + STUDY bar
+        Surface(
+            color = colors.dockContainer,
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                HorizontalDivider(thickness = 0.75.dp, color = colors.dockBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Radicals",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (selectedVisible.isNotEmpty()) {
+                                "${selectedVisible.size} selected"
+                            } else {
+                                "${allRadicals.size} radicals"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (selectedVisible.isNotEmpty()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            showStudyMenu = true
+                        },
+                        enabled = allRadicals.isNotEmpty(),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                    ) {
+                        Text("STUDY", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showStudyMenu) {
+        val countLabel = if (selectedVisible.isNotEmpty()) {
+            "${selectedVisible.size} selected"
+        } else {
+            "${allRadicals.size} radicals"
+        }
+        val targetCodes = selectedVisible
+        LibraryStudyMenuDialog(
+            title = "Radicals ($countLabel)",
+            onFlashcards = {
+                showStudyMenu = false
+                onStartPractice(RadicalPracticeMode.FLASHCARDS, targetCodes)
+            },
+            onQuiz = {
+                showStudyMenu = false
+                onStartPractice(RadicalPracticeMode.QUIZ, targetCodes)
+            },
+            onWriting = {
+                showStudyMenu = false
+                onStartPractice(RadicalPracticeMode.WRITING, targetCodes)
+            },
+            onDismiss = { showStudyMenu = false },
+        )
+    }
+
+    inspectedRadical?.let { radical ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { inspectedRadical = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KanjiGlyphBadge(glyph = radical.character.ifBlank { "·" }, size = 68.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = radical.meaning.ifBlank { "Radical ${radical.character}" },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            radical.reading.takeIf(String::isNotBlank)?.let { MetaPill(it) }
+                            radical.strokeCount?.let { count ->
+                                MetaPill(if (count == 1) "1 stroke" else "$count strokes")
+                            }
+                            radical.sequence?.let { seq -> MetaPill("No. $seq") }
+                        }
+                    }
+                }
+
+                if (radical.strokePaths.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    val playbackController = rememberStrokePlaybackController(
+                        resetKey = radical.code,
+                        totalStrokes = radical.strokePaths.size,
+                        initialShowGuide = true,
+                    )
+                    val playback = playbackController.state
+                    val activeVisible = if (playback.isPlaying || playback.visibleCount > 0) playback.visibleCount else 0
+
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        StrokePathCanvas(
+                            paths = radical.strokePaths,
+                            modifier = Modifier.widthIn(max = 200.dp).fillMaxWidth().aspectRatio(1f),
+                            showGuide = playback.showGuide,
+                            activeCount = activeVisible,
+                        )
+                    }
+                    StrokeOrderControls(
+                        state = playback,
+                        onTogglePlay = playbackController::togglePlay,
+                        onStepNext = playbackController::stepNext,
+                        showGuideToggle = true,
+                        onToggleGuide = playbackController::toggleGuide,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val code = radical.code
+                            inspectedRadical = null
+                            onBrowseRadical(code)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text("Browse kanji")
+                    }
+                    Button(
+                        onClick = {
+                            val code = radical.code
+                            inspectedRadical = null
+                            selectedCodes = setOf(code)
+                            selectionMode = true
+                            showStudyMenu = true
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text("Study")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryStudyMenuDialog(
+    title: String,
+    onFlashcards: () -> Unit,
+    onQuiz: () -> Unit,
+    onWriting: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = KanjiForgeTheme.colors
+    val haptics = rememberKanjiHaptics()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = {
+                        haptics(KanjiHaptic.TAP)
+                        onDismiss()
+                    },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LibraryStudyMenuRow(
+                    title = "Flashcard study",
+                    subtitle = "Character rote memorization",
+                    accent = colors.modeWritingAccent,
+                    onClick = onFlashcards,
+                )
+                LibraryStudyMenuRow(
+                    title = "Multiple choice quizzes",
+                    subtitle = "Quick knowledge check",
+                    accent = colors.modeQuizAccent,
+                    onClick = onQuiz,
+                )
+                LibraryStudyMenuRow(
+                    title = "Writing challenges",
+                    subtitle = "Stroke detection and self-check",
+                    accent = colors.jlptColor(2),
+                    onClick = onWriting,
+                )
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+@Composable
+private fun LibraryStudyMenuRow(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val haptics = rememberKanjiHaptics()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button) {
+                haptics(KanjiHaptic.TAP)
+                onClick()
+            }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.28f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(15.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

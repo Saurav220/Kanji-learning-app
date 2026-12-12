@@ -659,4 +659,174 @@ class StudySessionControllerTest {
         assertEquals(1, secondAnswered.correctCount)
         assertEquals(1, secondAnswered.wrongCount)
     }
+
+    @Test
+    fun infoToKanjiAndExampleToKanjiQuizPromptsProvideSixKanjiOptionsAndMaskedWordHints() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+
+        val flowerWord = com.kanjiforge.app.data.reference.model.WordSummary(
+            id = 500L,
+            forms = listOf("花見"),
+            readings = listOf("はなみ"),
+            romaji = listOf("hanami"),
+            glosses = listOf("cherry blossom viewing"),
+            tags = listOf("n"),
+            jlpt = 5,
+            common = true,
+            translation = "cherry blossom viewing",
+            notes = "",
+        )
+        val flowerDetail = KanjiDetail(
+            KanjiSummary(1, "花", "flower", 7, 5, 1, 1),
+            "flower",
+            listOf("カ"),
+            listOf("はな"),
+            emptyList(),
+            "hana",
+            emptyList(),
+            emptyList(),
+            "",
+            null,
+            "",
+            listOf(flowerWord),
+            emptyList(),
+            emptyList(),
+        )
+        val others = listOf(
+            makeDetail(2, "山", "mountain", "やま"),
+            makeDetail(3, "川", "river", "かわ"),
+            makeDetail(4, "日", "day", "にち"),
+            makeDetail(5, "月", "month", "げつ"),
+            makeDetail(6, "木", "tree", "き"),
+            makeDetail(7, "水", "water", "みず"),
+        )
+        (listOf(flowerDetail) + others).forEach(catalog::addKanji)
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 5] = (listOf(flowerDetail) + others).map { it.summary }
+
+        val infoController = StudySessionController(
+            mode = SessionMode.QUIZ,
+            spec = SessionSpec.SequenceSet(StudySequenceFamily.JLPT, 5, offset = 0, batchSize = 1),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 11L,
+            scope = this,
+            quizFocus = QuizPrompt.INFO_TO_KANJI,
+        )
+        advanceUntilIdle()
+        val infoQuiz = (infoController.state.value as StudySessionUiState.Active).card.quiz!!
+        assertEquals(QuizPrompt.INFO_TO_KANJI, infoQuiz.prompt)
+        assertEquals("花", infoQuiz.correctAnswer)
+        assertEquals(6, infoQuiz.options.size)
+        assertTrue("花" in infoQuiz.options)
+
+        val exampleController = StudySessionController(
+            mode = SessionMode.QUIZ,
+            spec = SessionSpec.SequenceSet(StudySequenceFamily.JLPT, 5, offset = 0, batchSize = 1),
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 11L,
+            scope = this,
+            quizFocus = QuizPrompt.EXAMPLE_TO_KANJI,
+        )
+        advanceUntilIdle()
+        val exampleQuiz = (exampleController.state.value as StudySessionUiState.Active).card.quiz!!
+        assertEquals(QuizPrompt.EXAMPLE_TO_KANJI, exampleQuiz.prompt)
+        assertEquals("花", exampleQuiz.correctAnswer)
+        assertEquals("○見", exampleQuiz.maskedExampleWord)
+        assertEquals("はなみ", exampleQuiz.exampleReading)
+        assertEquals("cherry blossom viewing", exampleQuiz.exampleMeaning)
+        assertEquals(6, exampleQuiz.options.size)
+    }
+
+    @Test
+    fun useUnderscoreBlankPrioritizeNewKanjiAndMaxSessionSizeWorkEndToEnd() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+
+        store.updatePreferences {
+            it.copy(
+                useUnderscoreBlank = true,
+                prioritizeNewKanji = true,
+                maxSessionSize = 2,
+                quizTimerSeconds = 15,
+                hideQuizReadingHints = true,
+                autoAdvanceQuiz = false,
+                simplifyReadings = true,
+                simplifyMeanings = true,
+            )
+        }
+
+        val flowerWord = WordSummary(
+            id = 501L,
+            forms = listOf("花見"),
+            readings = listOf("はなみ"),
+            romaji = listOf("hanami"),
+            glosses = listOf("cherry blossom viewing"),
+            tags = listOf("n"),
+            jlpt = 5,
+            common = true,
+            translation = "cherry blossom viewing",
+            notes = "",
+        )
+        val flowerDetail = KanjiDetail(
+            KanjiSummary(1, "花", "flower", 7, 5, 1, 1),
+            "flower",
+            listOf("カ"),
+            listOf("はな"),
+            emptyList(),
+            "hana",
+            emptyList(),
+            emptyList(),
+            "",
+            null,
+            "",
+            listOf(flowerWord),
+            emptyList(),
+            emptyList(),
+        )
+        val mountain = makeDetail(2, "山", "mountain", "やま")
+        val river = makeDetail(3, "川", "river", "かわ")
+        val day = makeDetail(4, "日", "day", "にち")
+        listOf(flowerDetail, mountain, river, day).forEach(catalog::addKanji)
+
+        store._reviews.value = listOf(
+            ReviewRecord(
+                type = ReviewType.KANJI,
+                id = "日",
+                repetitions = 1,
+                intervalDays = 1.0,
+                dueAt = clock.millis() - 1_000L,
+                lastReviewedAt = clock.millis() - 10_000L,
+                firstReviewedAt = clock.millis() - 10_000L,
+                lastRating = Rating.GOOD,
+            ),
+        )
+
+        val controller = StudySessionController(
+            mode = SessionMode.QUIZ,
+            spec = SessionSpec.DailyReview,
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            randomSeed = 7L,
+            scope = this,
+            quizFocus = QuizPrompt.EXAMPLE_TO_KANJI,
+        )
+        advanceUntilIdle()
+
+        val active = controller.state.value as StudySessionUiState.Active
+        assertEquals(2, active.total)
+        assertEquals("花", active.card.summary.character)
+        assertEquals("＿見", active.card.quiz?.maskedExampleWord)
+        assertEquals(15, active.quizTimerSeconds)
+        assertTrue(active.hideQuizReadingHints)
+        assertFalse(active.autoAdvanceQuiz)
+        assertTrue(active.simplifyReadings)
+        assertTrue(active.simplifyMeanings)
+    }
 }

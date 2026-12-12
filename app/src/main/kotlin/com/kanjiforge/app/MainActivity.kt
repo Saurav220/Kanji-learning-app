@@ -1,6 +1,7 @@
 package com.kanjiforge.app
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,13 +12,17 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kanjiforge.app.domain.ScreenOrientationMode
 import com.kanjiforge.app.domain.ThemeMode
 import com.kanjiforge.app.ui.navigation.AppViewModel
 import com.kanjiforge.app.ui.navigation.ExternalLaunchRequest
@@ -47,21 +52,39 @@ class MainActivity : ComponentActivity() {
             val appUiState by appViewModel.uiState.collectAsStateWithLifecycle()
             val launchRequest by pendingLaunch.collectAsStateWithLifecycle()
             val themeMode = appUiState.preferences.effectiveThemeMode
+            val orientationMode = appUiState.preferences.screenOrientation
+            val colorblindSupport = appUiState.preferences.colorblindSupport
             val systemDark = isSystemInDarkTheme()
             val isDark = when (themeMode) {
                 ThemeMode.LIGHT -> false
                 ThemeMode.SYSTEM -> systemDark
                 ThemeMode.DARK, ThemeMode.AMOLED -> true
             }
-            LaunchedEffect(isDark) {
-                val barStyle = if (isDark) {
-                    SystemBarStyle.dark(Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            var lastOrientation by remember { mutableStateOf<ScreenOrientationMode?>(null) }
+            var lastIsDark by remember { mutableStateOf(true) }
+            SideEffect {
+                if (lastOrientation != orientationMode) {
+                    lastOrientation = orientationMode
+                    val desired = when (orientationMode) {
+                        ScreenOrientationMode.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                    if (requestedOrientation != desired) {
+                        requestedOrientation = desired
+                    }
                 }
-                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                if (lastIsDark != isDark) {
+                    lastIsDark = isDark
+                    val barStyle = if (isDark) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                }
             }
-            KanjiForgeTheme(themeMode = themeMode) {
+            KanjiForgeTheme(themeMode = themeMode, colorblindSupport = colorblindSupport) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     KanjiForgeApp(
                         container = container,

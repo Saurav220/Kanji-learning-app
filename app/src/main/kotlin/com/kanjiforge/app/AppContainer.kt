@@ -39,7 +39,7 @@ class AppContainer(appContext: Context) {
 
     val backupManager: BackupManager = BackupManager(studyStore)
 
-    val speechSpeaker: SpeechSpeaker = AndroidSpeechSpeaker(appContext)
+    val speechSpeaker: SpeechSpeaker = AndroidSpeechSpeaker(appContext, initScope = applicationScope)
 
     private var cachedPair: Pair<ReferenceCatalog, StudyCatalog>? = null
 
