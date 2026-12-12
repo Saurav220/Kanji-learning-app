@@ -43,20 +43,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import com.kanjiforge.app.R
@@ -140,6 +134,7 @@ import com.kanjiforge.app.ui.components.rememberReduceMotion
 import com.kanjiforge.app.ui.components.rememberStrokePlaybackController
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlin.math.roundToInt
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 @Composable
 fun StudySessionScreen(
@@ -178,7 +173,7 @@ fun StudySessionScreen(
         }
         is StudySessionUiState.Error -> {
             SessionOutcomeShell(
-                icon = Icons.Outlined.ErrorOutline,
+                icon = KanjiIcons.Outlined.ErrorOutline,
                 accent = MaterialTheme.colorScheme.error,
                 title = "Could not start session",
                 message = current.message,
@@ -200,7 +195,7 @@ fun StudySessionScreen(
         }
         is StudySessionUiState.Empty -> {
             SessionOutcomeShell(
-                icon = Icons.Outlined.School,
+                icon = KanjiIcons.Outlined.School,
                 accent = MaterialTheme.colorScheme.secondary,
                 title = current.title,
                 message = current.message,
@@ -1553,7 +1548,7 @@ private fun MultipleChoiceQuizContent(
                         modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
-                            imageVector = if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                            imageVector = if (isPaused) Icons.Outlined.PlayArrow else KanjiIcons.Outlined.Pause,
                             contentDescription = if (isPaused) "Resume quiz" else "Pause quiz",
                             tint = themeColors.topBarContent,
                         )
@@ -1634,7 +1629,7 @@ private fun MultipleChoiceQuizContent(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.heightIn(min = 52.dp),
                     ) {
-                        Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null)
+                        Icon(KanjiIcons.AutoMirrored.Outlined.VolumeUp, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(if (speechReady) "Play audio" else "TTS unavailable")
                     }
@@ -2277,7 +2272,7 @@ private fun WritingBody(
                 shape = RoundedCornerShape(10.dp),
                 modifier = mod.heightIn(min = 48.dp),
             ) {
-                Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null)
+                Icon(KanjiIcons.AutoMirrored.Outlined.Undo, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
                 Text("Undo", style = MaterialTheme.typography.labelLarge)
             }
@@ -2295,7 +2290,7 @@ private fun WritingBody(
                 shape = RoundedCornerShape(10.dp),
                 modifier = mod.heightIn(min = 48.dp),
             ) {
-                Icon(Icons.Outlined.Visibility, contentDescription = null)
+                Icon(KanjiIcons.Outlined.Visibility, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
                 Text("Peek", style = MaterialTheme.typography.labelLarge)
             }

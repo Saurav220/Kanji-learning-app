@@ -29,11 +29,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -112,6 +110,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 data class HandwritingSearchState(
     val strokes: List<List<Offset>> = emptyList(),
@@ -294,7 +293,7 @@ fun KanjiListScreen(
                         modifier = Modifier.size(52.dp),
                     ) {
                         Icon(
-                            Icons.Outlined.Draw,
+                            KanjiIcons.Outlined.Draw,
                             contentDescription = "Draw kanji to search",
                         )
                     }
@@ -852,7 +851,7 @@ private fun HandwritingSearchSheet(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.heightIn(min = 44.dp),
                     ) {
-                        Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "Undo stroke", modifier = Modifier.size(16.dp))
+                        Icon(KanjiIcons.AutoMirrored.Outlined.Undo, contentDescription = "Undo stroke", modifier = Modifier.size(16.dp))
                     }
                     OutlinedButton(
                         onClick = onClear,

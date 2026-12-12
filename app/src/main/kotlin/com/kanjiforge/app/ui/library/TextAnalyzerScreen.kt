@@ -37,7 +37,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -164,7 +165,8 @@ fun TextAnalyzerScreen(
     onPracticeKanji: (Int) -> Unit = onOpenKanji,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
     val snackbarHostState = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
     val haptics = rememberKanjiHaptics()
@@ -234,10 +236,17 @@ fun TextAnalyzerScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val pasted = clipboard.getText()?.text.orEmpty()
-                                if (pasted.isNotBlank()) {
-                                    haptics(KanjiHaptic.TAP)
-                                    viewModel.onTextChange(pasted)
+                                scope.launch {
+                                    val clipData = clipboard.getClipEntry()?.clipData
+                                    val pasted = if (clipData != null && clipData.itemCount > 0) {
+                                        clipData.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                                    } else {
+                                        ""
+                                    }
+                                    if (pasted.isNotBlank()) {
+                                        haptics(KanjiHaptic.TAP)
+                                        viewModel.onTextChange(pasted)
+                                    }
                                 }
                             },
                             shape = RoundedCornerShape(10.dp),

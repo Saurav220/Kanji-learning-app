@@ -25,9 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -96,6 +94,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 class TodayViewModel(private val studyCatalog: StudyCatalog) : ViewModel() {
     val uiState: StateFlow<TodayDashboardState> = studyCatalog.observeTodayDashboard()
@@ -304,7 +303,7 @@ private fun VacationModeBanner(onResume: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Outlined.PauseCircle, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                Icon(KanjiIcons.Outlined.PauseCircle, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                 Column(Modifier.weight(1f)) {
                     Text("Vacation mode active", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
@@ -705,7 +704,7 @@ private fun GuidedStudyCard(
                     )
                 }
                 SquareIconAction(
-                    icon = Icons.Outlined.Bolt,
+                    icon = KanjiIcons.Outlined.Bolt,
                     contentDescription = "Quick quiz session",
                     onClick = onQuickQuiz,
                 )

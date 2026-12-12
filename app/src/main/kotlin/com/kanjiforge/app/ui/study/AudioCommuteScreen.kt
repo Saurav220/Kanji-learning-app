@@ -19,11 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
@@ -64,6 +60,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 data class AudioCommuteUiState(
     val source: CommuteSource = CommuteSource.KANJI,
@@ -328,7 +325,7 @@ fun AudioCommuteScreen(
                     },
                     enabled = uiState.index > 0,
                 ) {
-                    Icon(Icons.Outlined.SkipPrevious, contentDescription = "Previous")
+                    Icon(KanjiIcons.Outlined.SkipPrevious, contentDescription = "Previous")
                 }
 
                 FilledTonalIconButton(
@@ -340,7 +337,7 @@ fun AudioCommuteScreen(
                     },
                     enabled = speechReady && activeCard.spokenText.isNotBlank(),
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = "Repeat audio")
+                    Icon(KanjiIcons.AutoMirrored.Outlined.VolumeUp, contentDescription = "Repeat audio")
                 }
 
                 Button(
@@ -352,7 +349,7 @@ fun AudioCommuteScreen(
                     modifier = Modifier.heightIn(min = 56.dp),
                 ) {
                     Icon(
-                        imageVector = if (uiState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        imageVector = if (uiState.isPlaying) KanjiIcons.Outlined.Pause else Icons.Outlined.PlayArrow,
                         contentDescription = null,
                         modifier = Modifier.size(22.dp),
                     )
@@ -366,7 +363,7 @@ fun AudioCommuteScreen(
                         viewModel.next()
                     },
                 ) {
-                    Icon(Icons.Outlined.SkipNext, contentDescription = "Next")
+                    Icon(KanjiIcons.Outlined.SkipNext, contentDescription = "Next")
                 }
             }
 

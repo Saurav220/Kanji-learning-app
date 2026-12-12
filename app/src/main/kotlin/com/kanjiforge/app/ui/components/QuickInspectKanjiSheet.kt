@@ -13,9 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.kanjiforge.app.domain.KanjiMasteryTier
 import com.kanjiforge.app.domain.QuickInspectKanji
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -122,7 +120,7 @@ fun QuickInspectKanjiSheet(
                     onToggleFavorite()
                 }) {
                     Icon(
-                        imageVector = if (item.isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        imageVector = if (item.isSaved) KanjiIcons.Filled.Bookmark else KanjiIcons.Outlined.BookmarkBorder,
                         contentDescription = if (item.isSaved) "Remove bookmark" else "Save kanji",
                         tint = if (item.isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -190,7 +188,7 @@ fun QuickInspectKanjiSheet(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
+                    Icon(KanjiIcons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text("Full entry")
                 }

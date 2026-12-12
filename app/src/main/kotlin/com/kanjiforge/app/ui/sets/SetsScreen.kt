@@ -22,12 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.Bookmarks
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +81,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 data class CollectionsUiState(
     val content: CollectionsState = CollectionsState.Loading,
@@ -317,7 +313,7 @@ fun CollectionsScreen(
                         EmptyMessage(
                             "No collections yet",
                             "Save a few characters or words, then create a collection or add an item from its detail page.",
-                            icon = Icons.Outlined.Bookmarks,
+                            icon = KanjiIcons.Outlined.Bookmarks,
                         )
                     }
                 } else {
@@ -340,7 +336,7 @@ fun CollectionsScreen(
                                         MetaPill(date.toString())
                                     }
                                 }
-                                Icon(Icons.Outlined.ChevronRight, contentDescription = "Open ${set.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(KanjiIcons.Outlined.ChevronRight, contentDescription = "Open ${set.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -476,7 +472,7 @@ fun CollectionDetailScreen(
             }
         }
         CollectionDetailState.NotFound -> {
-            EmptyMessage("Collection not found", "This collection may have been deleted.", icon = Icons.Outlined.Bookmarks)
+            EmptyMessage("Collection not found", "This collection may have been deleted.", icon = KanjiIcons.Outlined.Bookmarks)
         }
         is CollectionDetailState.Ready -> {
             LazyColumn(
@@ -553,7 +549,7 @@ fun CollectionDetailScreen(
                 }
                 if (current.members.isEmpty()) {
                     item(key = "collection-empty") {
-                        EmptyMessage("This collection is empty", "Add a kanji or word from its detail page.", icon = Icons.Outlined.Bookmarks)
+                        EmptyMessage("This collection is empty", "Add a kanji or word from its detail page.", icon = KanjiIcons.Outlined.Bookmarks)
                     }
                 } else {
                     itemsIndexed(current.members, key = { _, member -> "${member.type}:${member.itemId}" }, contentType = { _, member -> member.type }) { index, member ->
@@ -718,7 +714,7 @@ private fun CollectionMemberRow(
                     }
                 }
                 if (canOpen) {
-                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(KanjiIcons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -734,7 +730,7 @@ private fun CollectionMemberRow(
                         onMove(-1)
                     },
                 ) {
-                    Icon(Icons.Outlined.ArrowUpward, contentDescription = "Move ${member.title} up")
+                    Icon(KanjiIcons.Outlined.ArrowUpward, contentDescription = "Move ${member.title} up")
                 }
                 IconButton(
                     enabled = index < total - 1,
@@ -743,7 +739,7 @@ private fun CollectionMemberRow(
                         onMove(1)
                     },
                 ) {
-                    Icon(Icons.Outlined.ArrowDownward, contentDescription = "Move ${member.title} down")
+                    Icon(KanjiIcons.Outlined.ArrowDownward, contentDescription = "Move ${member.title} down")
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(
@@ -753,7 +749,7 @@ private fun CollectionMemberRow(
                     },
                 ) {
                     Icon(
-                        Icons.Outlined.DeleteOutline,
+                        KanjiIcons.Outlined.DeleteOutline,
                         contentDescription = "Remove ${member.title}",
                         tint = MaterialTheme.colorScheme.error,
                     )

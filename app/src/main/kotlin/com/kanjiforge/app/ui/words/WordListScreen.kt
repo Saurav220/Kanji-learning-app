@@ -32,14 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -120,6 +114,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 data class WordListUiState(
     val search: PagedSearchState<WordFilter, WordSummary>,
@@ -361,7 +356,7 @@ fun WordListScreen(
                                     )
                                 }
                                 Icon(
-                                    if (showJlptDecks) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    if (showJlptDecks) KanjiIcons.Outlined.ExpandLess else KanjiIcons.Outlined.ExpandMore,
                                     contentDescription = "Toggle JLPT word decks",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -967,7 +962,7 @@ private fun WordSearchFilterBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilterBarIconButton(
-                    icon = Icons.Outlined.Language,
+                    icon = KanjiIcons.Outlined.Language,
                     contentDescription = "Field of application",
                     active = fieldActive,
                     onClick = {
@@ -976,7 +971,7 @@ private fun WordSearchFilterBar(
                     },
                 )
                 FilterBarIconButton(
-                    icon = Icons.Outlined.LocalOffer,
+                    icon = KanjiIcons.Outlined.LocalOffer,
                     contentDescription = "Part of speech",
                     active = posActive,
                     onClick = {
@@ -985,7 +980,7 @@ private fun WordSearchFilterBar(
                     },
                 )
                 FilterBarIconButton(
-                    icon = Icons.Outlined.Extension,
+                    icon = KanjiIcons.Outlined.Extension,
                     contentDescription = "Usage and dialect",
                     active = miscActive,
                     onClick = {
@@ -1455,7 +1450,7 @@ private fun WordLevelDeckCard(
                     )
                 }
                 Icon(
-                    Icons.Outlined.ChevronRight,
+                    KanjiIcons.Outlined.ChevronRight,
                     contentDescription = "Open JLPT N${summary.level} word sets",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

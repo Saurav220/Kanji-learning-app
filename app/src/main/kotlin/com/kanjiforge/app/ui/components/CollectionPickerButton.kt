@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -40,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.kanjiforge.app.domain.CollectionChoice
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 @Composable
 fun CollectionPickerButton(
@@ -65,7 +65,7 @@ fun CollectionPickerButton(
         shape = RoundedCornerShape(14.dp),
         modifier = modifier.heightIn(min = 48.dp),
     ) {
-        Icon(Icons.Outlined.CollectionsBookmark, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(KanjiIcons.Outlined.CollectionsBookmark, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(if (memberCount > 0) "Collections ($memberCount)" else "Add to collection")
     }

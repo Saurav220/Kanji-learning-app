@@ -31,13 +31,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -105,6 +101,7 @@ import java.time.Clock
 import java.util.UUID
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 enum class KanaPracticeMode {
     FLASHCARDS,
@@ -487,7 +484,7 @@ fun KanaPracticeScreen(
         }
         is KanaPracticeUiState.Error -> {
             KanaOutcomeShell(
-                icon = Icons.Outlined.ErrorOutline,
+                icon = KanjiIcons.Outlined.ErrorOutline,
                 accent = MaterialTheme.colorScheme.error,
                 title = "Could not start kana practice",
                 message = current.message,
@@ -509,7 +506,7 @@ fun KanaPracticeScreen(
         }
         is KanaPracticeUiState.Empty -> {
             KanaOutcomeShell(
-                icon = Icons.Outlined.School,
+                icon = KanjiIcons.Outlined.School,
                 accent = MaterialTheme.colorScheme.secondary,
                 title = current.title,
                 message = current.message,
@@ -709,7 +706,7 @@ private fun ActiveKanaPracticeContent(
                                 val verdictIcon = when {
                                     card.wasCorrect -> Icons.Outlined.CheckCircle
                                     card.didNotKnow -> Icons.Outlined.Info
-                                    else -> Icons.Outlined.Cancel
+                                    else -> KanjiIcons.Outlined.Cancel
                                 }
                                 val verdictColor = when {
                                     card.wasCorrect -> themeColors.onSuccessContainer
@@ -1173,7 +1170,7 @@ private fun KanaWritingBody(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
-                Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null)
+                Icon(KanjiIcons.AutoMirrored.Outlined.Undo, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text("Undo")
             }

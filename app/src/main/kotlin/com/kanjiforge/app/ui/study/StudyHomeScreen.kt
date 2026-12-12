@@ -28,12 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -101,6 +97,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlin.math.roundToInt
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 class StudySequencesViewModel(studyCatalog: StudyCatalog) : ViewModel() {
     val uiState: StateFlow<TodayDashboardState> = studyCatalog.observeTodayDashboard()
@@ -185,25 +182,25 @@ fun StudySequencesScreen(
             item {
                 if (columns > 1) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StudyModeCard("Flashcards", "Meaning & reading", Icons.Outlined.AutoStories, colors.modeCardsAccent, Modifier.weight(1f)) {
+                        StudyModeCard("Flashcards", "Meaning & reading", KanjiIcons.Outlined.AutoStories, colors.modeCardsAccent, Modifier.weight(1f)) {
                             onStartDaily(SessionMode.CARDS)
                         }
-                        StudyModeCard("Multiple choice", "Quick recall quiz", Icons.Outlined.Quiz, colors.modeQuizAccent, Modifier.weight(1f)) {
+                        StudyModeCard("Multiple choice", "Quick recall quiz", KanjiIcons.Outlined.Quiz, colors.modeQuizAccent, Modifier.weight(1f)) {
                             onStartDaily(SessionMode.QUIZ)
                         }
-                        StudyModeCard("Writing", "Draw & compare", Icons.Outlined.Gesture, colors.modeWritingAccent, Modifier.weight(1f)) {
+                        StudyModeCard("Writing", "Draw & compare", KanjiIcons.Outlined.Gesture, colors.modeWritingAccent, Modifier.weight(1f)) {
                             onStartDaily(SessionMode.WRITING)
                         }
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StudyModeCard("Flashcards", "Meaning, reading, or character prompts", Icons.Outlined.AutoStories, colors.modeCardsAccent) {
+                        StudyModeCard("Flashcards", "Meaning, reading, or character prompts", KanjiIcons.Outlined.AutoStories, colors.modeCardsAccent) {
                             onStartDaily(SessionMode.CARDS)
                         }
-                        StudyModeCard("Multiple choice", "Test meanings and readings", Icons.Outlined.Quiz, colors.modeQuizAccent) {
+                        StudyModeCard("Multiple choice", "Test meanings and readings", KanjiIcons.Outlined.Quiz, colors.modeQuizAccent) {
                             onStartDaily(SessionMode.QUIZ)
                         }
-                        StudyModeCard("Writing practice", "Draw with touch or pen and compare with the guide", Icons.Outlined.Gesture, colors.modeWritingAccent) {
+                        StudyModeCard("Writing practice", "Draw with touch or pen and compare with the guide", KanjiIcons.Outlined.Gesture, colors.modeWritingAccent) {
                             onStartDaily(SessionMode.WRITING)
                         }
                     }
@@ -768,14 +765,14 @@ fun StudyModePickerDialog(
                 StudyModeOption(
                     title = "Flashcard study",
                     description = "Review character, meaning, and reading prompts.",
-                    icon = Icons.Outlined.AutoStories,
+                    icon = KanjiIcons.Outlined.AutoStories,
                     accent = colors.modeCardsAccent,
                     selected = selectedMode == SessionMode.CARDS,
                 ) { onSelectMode(SessionMode.CARDS) }
                 StudyModeOption(
                     title = "Multiple choice",
                     description = "Check your recall with a short quiz.",
-                    icon = Icons.Outlined.Quiz,
+                    icon = KanjiIcons.Outlined.Quiz,
                     accent = colors.modeQuizAccent,
                     selected = selectedMode == SessionMode.QUIZ,
                 ) { onSelectMode(SessionMode.QUIZ) }
@@ -810,7 +807,7 @@ fun StudyModePickerDialog(
                 StudyModeOption(
                     title = "Writing practice",
                     description = "Draw each kanji, then compare with the stroke guide.",
-                    icon = Icons.Outlined.Gesture,
+                    icon = KanjiIcons.Outlined.Gesture,
                     accent = colors.modeWritingAccent,
                     selected = selectedMode == SessionMode.WRITING,
                 ) { onSelectMode(SessionMode.WRITING) }
@@ -874,7 +871,7 @@ private fun StudySequenceChoice(
                 }
                 Text(family.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(KanjiIcons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -920,7 +917,7 @@ private fun StudyLevelRow(
                 }
                 Text("$pct%", style = MaterialTheme.typography.labelLarge, color = accent)
                 Icon(
-                    Icons.Outlined.ChevronRight,
+                    KanjiIcons.Outlined.ChevronRight,
                     contentDescription = "Open ${deck.family.deckTitle(deck.level)}",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1154,7 +1151,7 @@ private fun StudyModeCard(
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 Text(copy, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(KanjiIcons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

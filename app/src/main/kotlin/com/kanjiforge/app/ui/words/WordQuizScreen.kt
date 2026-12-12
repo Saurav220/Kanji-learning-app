@@ -36,14 +36,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -91,6 +86,7 @@ import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.components.rememberReduceMotion
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlin.math.roundToInt
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 @Composable
 fun WordQuizScreen(
@@ -129,7 +125,7 @@ fun WordQuizScreen(
         }
         is WordQuizUiState.Error -> {
             WordQuizOutcomeShell(
-                icon = Icons.Outlined.ErrorOutline,
+                icon = KanjiIcons.Outlined.ErrorOutline,
                 accent = MaterialTheme.colorScheme.error,
                 title = "Could not start word quiz",
                 message = current.message,
@@ -151,7 +147,7 @@ fun WordQuizScreen(
         }
         is WordQuizUiState.Empty -> {
             WordQuizOutcomeShell(
-                icon = Icons.Outlined.School,
+                icon = KanjiIcons.Outlined.School,
                 accent = MaterialTheme.colorScheme.secondary,
                 title = current.title,
                 message = current.message,
@@ -354,7 +350,7 @@ private fun ActiveWordQuizContent(
                         enabled = !state.isSubmitting,
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Outlined.Undo,
+                            KanjiIcons.AutoMirrored.Outlined.Undo,
                             contentDescription = "Undo last rating",
                             modifier = Modifier.size(16.dp),
                         )
@@ -494,7 +490,7 @@ private fun ActiveWordQuizContent(
                         val verdictIcon = when {
                             card.wasCorrect -> Icons.Outlined.CheckCircle
                             card.didNotKnow -> Icons.Outlined.Info
-                            else -> Icons.Outlined.Cancel
+                            else -> KanjiIcons.Outlined.Cancel
                         }
                         val verdictColor = when {
                             card.wasCorrect -> themeColors.onSuccessContainer
@@ -778,7 +774,7 @@ private fun WordQuizBody(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.heightIn(min = 52.dp),
                         ) {
-                            Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null)
+                            Icon(KanjiIcons.AutoMirrored.Outlined.VolumeUp, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text(if (speechReady) "Play audio" else "TTS unavailable")
                         }
@@ -999,7 +995,7 @@ private fun WordQuizBody(
                             if (correctOption) {
                                 Icon(Icons.Outlined.CheckCircle, contentDescription = "Correct option", tint = contentColor)
                             } else if (wrongChoice) {
-                                Icon(Icons.Outlined.Cancel, contentDescription = "Selected wrong option", tint = contentColor)
+                                Icon(KanjiIcons.Outlined.Cancel, contentDescription = "Selected wrong option", tint = contentColor)
                             }
                         }
                     }

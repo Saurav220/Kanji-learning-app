@@ -19,16 +19,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +47,7 @@ import com.kanjiforge.app.domain.GuidedStudyMetrics
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 private val JLPT_DRAWER_ROWS = listOf(
     Triple(5, "N5", "Beginner"),
@@ -132,7 +129,7 @@ fun AppNavigationDrawerContent(
                     )
                     DrawerMenuRow(
                         label = "Progress",
-                        icon = Icons.AutoMirrored.Outlined.FormatListBulleted,
+                        icon = KanjiIcons.AutoMirrored.Outlined.FormatListBulleted,
                         badgeBackground = colors.modeQuizAccent,
                         selected = selection == AppRouteKey.PROGRESS,
                         onClick = {
@@ -218,7 +215,7 @@ fun AppNavigationDrawerContent(
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     DrawerMenuRow(
                         label = "Kanji sequence",
-                        icon = Icons.Outlined.Apps,
+                        icon = KanjiIcons.Outlined.Apps,
                         badgeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
                         selected = selection == AppRouteKey.STUDY_SEQUENCES,
                         onClick = {
@@ -228,7 +225,7 @@ fun AppNavigationDrawerContent(
                     )
                     DrawerMenuRow(
                         label = if (isLightTheme) "Dark Mode" else "Day Mode",
-                        icon = if (isLightTheme) Icons.Outlined.DarkMode else Icons.Outlined.WbSunny,
+                        icon = if (isLightTheme) KanjiIcons.Outlined.DarkMode else KanjiIcons.Outlined.WbSunny,
                         badgeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
                         selected = false,
                         onClick = {

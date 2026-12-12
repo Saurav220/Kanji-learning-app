@@ -20,10 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,6 +44,7 @@ import androidx.core.graphics.PathParser
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlinx.coroutines.delay
 import kotlin.math.min
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 val LocalCharacterFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Serif }
 val LocalStrokeAnimationSpeedMs = staticCompositionLocalOf { 420L }
@@ -381,7 +378,7 @@ fun StrokeOrderControls(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.heightIn(min = 48.dp),
         ) {
-            Icon(if (state.isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow, contentDescription = null)
+            Icon(if (state.isPlaying) KanjiIcons.Outlined.Stop else Icons.Outlined.PlayArrow, contentDescription = null)
             Spacer(Modifier.width(6.dp))
             Text(if (state.isPlaying) "Stop" else "Play")
         }
@@ -394,7 +391,7 @@ fun StrokeOrderControls(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.heightIn(min = 48.dp),
         ) {
-            Icon(Icons.Outlined.SkipNext, contentDescription = null)
+            Icon(KanjiIcons.Outlined.SkipNext, contentDescription = null)
             Spacer(Modifier.width(6.dp))
             Text("Step")
         }
@@ -409,7 +406,7 @@ fun StrokeOrderControls(
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Icon(
-                    if (state.showGuide) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    if (state.showGuide) KanjiIcons.Outlined.VisibilityOff else KanjiIcons.Outlined.Visibility,
                     contentDescription = null,
                 )
                 Spacer(Modifier.width(6.dp))

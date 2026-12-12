@@ -34,12 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.SwapVert
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -105,6 +100,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 enum class KanaScriptFilter { ALL, HIRAGANA, KATAKANA }
 
@@ -403,7 +399,7 @@ fun KanaLibraryScreen(
                         },
                     ) {
                         Icon(
-                            imageVector = if (selectionMode) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                            imageVector = if (selectionMode) KanjiIcons.Filled.CheckBox else KanjiIcons.Outlined.CheckBoxOutlineBlank,
                             contentDescription = "Toggle multi-select kana",
                             tint = if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -415,7 +411,7 @@ fun KanaLibraryScreen(
                         },
                     ) {
                         Icon(
-                            imageVector = if (hideHints) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            imageVector = if (hideHints) KanjiIcons.Outlined.VisibilityOff else KanjiIcons.Outlined.Visibility,
                             contentDescription = if (hideHints) "Show romaji and counterpart" else "Hide romaji and counterpart",
                             tint = if (hideHints) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -584,7 +580,7 @@ fun KanaLibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.SwapVert,
+                            imageVector = KanjiIcons.Outlined.SwapVert,
                             contentDescription = "Switch script",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -790,7 +786,7 @@ fun RadicalsLibraryScreen(
                         },
                     ) {
                         Icon(
-                            imageVector = if (selectionMode) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                            imageVector = if (selectionMode) KanjiIcons.Filled.CheckBox else KanjiIcons.Outlined.CheckBoxOutlineBlank,
                             contentDescription = "Toggle multi-select radicals",
                             tint = if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -802,7 +798,7 @@ fun RadicalsLibraryScreen(
                         },
                     ) {
                         Icon(
-                            imageVector = if (hideHints) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            imageVector = if (hideHints) KanjiIcons.Outlined.VisibilityOff else KanjiIcons.Outlined.Visibility,
                             contentDescription = if (hideHints) "Show meanings and readings" else "Hide meanings and readings",
                             tint = if (hideHints) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )

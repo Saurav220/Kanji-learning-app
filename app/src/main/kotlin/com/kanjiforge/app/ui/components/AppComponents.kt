@@ -23,9 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -71,6 +68,7 @@ import androidx.compose.ui.window.Dialog
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.displayLabel
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 @Composable
 fun ForgeCard(
@@ -581,7 +579,7 @@ fun KanjiListRow(
         } else if (showChevron) {
             Spacer(Modifier.width(8.dp))
             Icon(
-                Icons.Outlined.ChevronRight,
+                KanjiIcons.Outlined.ChevronRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
@@ -595,7 +593,7 @@ fun EmptyMessage(
     title: String,
     message: String,
     modifier: Modifier = Modifier,
-    icon: ImageVector = Icons.Outlined.SearchOff,
+    icon: ImageVector = KanjiIcons.Outlined.SearchOff,
 ) {
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),

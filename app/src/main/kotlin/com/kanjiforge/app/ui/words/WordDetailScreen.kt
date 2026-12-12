@@ -22,9 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +72,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 data class WordDetailUiState(
     val content: WordDetailState = WordDetailState.Loading,
@@ -311,7 +309,7 @@ fun WordDetailScreen(
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) {
                             Icon(
-                                if (current.isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                if (current.isSaved) KanjiIcons.Filled.Bookmark else KanjiIcons.Outlined.BookmarkBorder,
                                 contentDescription = null,
                             )
                             Spacer(Modifier.width(8.dp))

@@ -4,8 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -26,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 interface SpeechSpeaker : AutoCloseable {
     val isReady: StateFlow<Boolean>
@@ -188,7 +187,7 @@ fun JapaneseSpeechButton(
         modifier = modifier,
     ) {
         Icon(
-            Icons.AutoMirrored.Outlined.VolumeUp,
+            KanjiIcons.AutoMirrored.Outlined.VolumeUp,
             contentDescription = contentDescription,
             tint = if (isReady) {
                 LocalContentColor.current

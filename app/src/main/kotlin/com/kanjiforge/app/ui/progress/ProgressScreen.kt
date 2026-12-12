@@ -21,17 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Gesture
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.LocalFireDepartment
-import androidx.compose.material.icons.outlined.Quiz
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
@@ -95,6 +85,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 class ProgressViewModel(private val studyCatalog: StudyCatalog) : ViewModel() {
     val uiState: StateFlow<ProgressState> = studyCatalog.observeProgress()
@@ -164,7 +155,7 @@ fun ProgressScreen(
                             label = "Due now",
                             value = (current.dueKanji + current.dueWords).toString(),
                             accent = MaterialTheme.colorScheme.tertiary,
-                            icon = Icons.Outlined.Schedule,
+                            icon = KanjiIcons.Outlined.Schedule,
                             modifier = Modifier.weight(1f),
                         )
                         MetricTile(
@@ -182,14 +173,14 @@ fun ProgressScreen(
                             label = "Streak",
                             value = "${current.currentStreakDays}d",
                             accent = MaterialTheme.colorScheme.primary,
-                            icon = Icons.Outlined.LocalFireDepartment,
+                            icon = KanjiIcons.Outlined.LocalFireDepartment,
                             modifier = Modifier.weight(1f),
                         )
                         MetricTile(
                             label = "Best streak",
                             value = "${current.longestStreakDays}d",
                             accent = MaterialTheme.colorScheme.secondary,
-                            icon = Icons.Outlined.LocalFireDepartment,
+                            icon = KanjiIcons.Outlined.LocalFireDepartment,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -200,14 +191,14 @@ fun ProgressScreen(
                             label = "Saved kanji",
                             value = current.favoriteKanji.toString(),
                             accent = MaterialTheme.colorScheme.secondary,
-                            icon = Icons.Outlined.BookmarkBorder,
+                            icon = KanjiIcons.Outlined.BookmarkBorder,
                             modifier = Modifier.weight(1f),
                         )
                         MetricTile(
                             label = "Saved words",
                             value = current.favoriteWords.toString(),
                             accent = MaterialTheme.colorScheme.secondary,
-                            icon = Icons.AutoMirrored.Outlined.MenuBook,
+                            icon = KanjiIcons.AutoMirrored.Outlined.MenuBook,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -263,7 +254,7 @@ fun ProgressScreen(
                         EmptyMessage(
                             title = "No sessions yet",
                             message = "Your completed study sessions will appear here.",
-                            icon = Icons.Outlined.History,
+                            icon = KanjiIcons.Outlined.History,
                         )
                     }
                 } else {
@@ -403,7 +394,7 @@ private fun TroubleKanjiCard(
                 badge = "$totalCount flagged",
                 trailing = {
                     Icon(
-                        Icons.Outlined.WarningAmber,
+                        KanjiIcons.Outlined.WarningAmber,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.tertiary,
                     )
@@ -477,9 +468,9 @@ private fun TroubleKanjiCard(
 private fun SessionRow(item: SessionRecord) {
     val colors = KanjiForgeTheme.colors
     val (icon, accent, modeLabel) = when (item.mode) {
-        SessionMode.CARDS -> Triple(Icons.Outlined.AutoStories, colors.modeCardsAccent, "Flashcards")
-        SessionMode.QUIZ -> Triple(Icons.Outlined.Quiz, colors.modeQuizAccent, "Multiple choice")
-        SessionMode.WRITING -> Triple(Icons.Outlined.Gesture, colors.modeWritingAccent, "Writing practice")
+        SessionMode.CARDS -> Triple(KanjiIcons.Outlined.AutoStories, colors.modeCardsAccent, "Flashcards")
+        SessionMode.QUIZ -> Triple(KanjiIcons.Outlined.Quiz, colors.modeQuizAccent, "Multiple choice")
+        SessionMode.WRITING -> Triple(KanjiIcons.Outlined.Gesture, colors.modeWritingAccent, "Writing practice")
     }
     val accuracy = if (item.total > 0) ((item.correct.toFloat() / item.total) * 100f).roundToInt() else 0
 
@@ -625,7 +616,7 @@ private fun ConfusedPairsCard(
                                 )
                             }
                             Icon(
-                                Icons.Outlined.SwapHoriz,
+                                KanjiIcons.Outlined.SwapHoriz,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,

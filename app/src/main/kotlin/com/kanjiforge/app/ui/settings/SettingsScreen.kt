@@ -27,8 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +92,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
 import java.util.Locale
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 private enum class SettingsCategory(
     val title: String,
@@ -1125,7 +1124,7 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
                             }
                             Spacer(Modifier.width(12.dp))
                             Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                                imageVector = KanjiIcons.AutoMirrored.Outlined.VolumeUp,
                                 contentDescription = "Test pronunciation",
                                 tint = if (speechReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1506,7 +1505,7 @@ private fun SettingsCategoryRow(
         }
         Spacer(Modifier.width(8.dp))
         Icon(
-            imageVector = Icons.Outlined.ChevronRight,
+            imageVector = KanjiIcons.Outlined.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )

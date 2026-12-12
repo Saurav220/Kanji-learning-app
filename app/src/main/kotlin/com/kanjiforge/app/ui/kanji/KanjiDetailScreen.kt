@@ -25,13 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -104,6 +97,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.kanjiforge.app.ui.icons.KanjiIcons
 
 data class KanjiDetailUiState(
     val content: KanjiDetailState = KanjiDetailState.Loading,
@@ -518,7 +512,7 @@ private fun HeroSpecimenCard(
                             },
                         ) {
                             Icon(
-                                imageVector = if (current.isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                imageVector = if (current.isSaved) KanjiIcons.Filled.Bookmark else KanjiIcons.Outlined.BookmarkBorder,
                                 contentDescription = if (current.isSaved) "Remove saved character" else "Save character",
                                 tint = if (current.isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -583,7 +577,7 @@ private fun QuickStudyActions(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
-                Icon(Icons.Outlined.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(KanjiIcons.Outlined.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Study flashcards")
             }
@@ -595,7 +589,7 @@ private fun QuickStudyActions(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
-                Icon(Icons.Outlined.Gesture, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(KanjiIcons.Outlined.Gesture, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Write practice")
             }
@@ -722,7 +716,7 @@ private fun ScratchpadPracticeCard(code: Int, strokePaths: List<String>) {
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.heightIn(min = 40.dp),
                     ) {
-                        Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "Undo stroke", modifier = Modifier.size(16.dp))
+                        Icon(KanjiIcons.AutoMirrored.Outlined.Undo, contentDescription = "Undo stroke", modifier = Modifier.size(16.dp))
                     }
                     OutlinedButton(
                         onClick = {
@@ -1365,7 +1359,7 @@ private fun WordsCard(
                                 contentDescription = "Play word reading",
                             )
                         }
-                        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(KanjiIcons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
