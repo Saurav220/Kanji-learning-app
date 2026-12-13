@@ -95,6 +95,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.kanjiforge.app.ui.icons.KanjiIcons
+import androidx.compose.ui.platform.LocalContext
 
 class TodayViewModel(private val studyCatalog: StudyCatalog) : ViewModel() {
     val uiState: StateFlow<TodayDashboardState> = studyCatalog.observeTodayDashboard()
@@ -168,7 +169,9 @@ private fun TodayReadyContent(
     onUpdateDailyNew: (Int) -> Unit,
     onResumeVacation: () -> Unit,
 ) {
-    var showIntroCard by rememberSaveable { mutableStateOf(true) }
+    val uiPrefs = LocalContext.current.applicationContext
+        .getSharedPreferences("kanjiforge_ui", android.content.Context.MODE_PRIVATE)
+    var showIntroCard by remember { mutableStateOf(!uiPrefs.getBoolean("intro_card_dismissed", false)) }
     var selectedLevelNumber by rememberSaveable { mutableIntStateOf(1) }
     var showGuidedInfoDialog by rememberSaveable { mutableStateOf(false) }
     var showQuickSettingsDialog by rememberSaveable { mutableStateOf(false) }
@@ -201,7 +204,10 @@ private fun TodayReadyContent(
                     NewToJapaneseCard(
                         onKana = onKana,
                         onBeginnerKanji = onBeginnerKanji,
-                        onDismiss = { showIntroCard = false },
+                        onDismiss = {
+                            showIntroCard = false
+                            uiPrefs.edit().putBoolean("intro_card_dismissed", true).apply()
+                        },
                     )
                 }
             }
