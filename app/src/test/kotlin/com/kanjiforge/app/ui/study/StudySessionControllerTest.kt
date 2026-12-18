@@ -829,4 +829,103 @@ class StudySessionControllerTest {
         assertTrue(active.simplifyReadings)
         assertTrue(active.simplifyMeanings)
     }
+
+    @Test
+    fun exitAfterAnswerSavesScoreBeforeNext() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        catalog.addKanji(makeDetail(1, "水", "water", "みず"))
+        catalog.addKanji(makeDetail(2, "火", "fire", "ひ"))
+        catalog.addKanji(makeDetail(3, "木", "tree", "き"))
+        val setId = store.createSet("Kanji", listOf("水", "火", "木"), emptyList())
+        val controller = StudySessionController(
+            spec = SessionSpec.Collection(setId), mode = SessionMode.QUIZ,
+            catalog = catalog, store = store, clock = clock, randomSeed = 1L, scope = this,
+        )
+        advanceUntilIdle()
+        fun active() = controller.state.value as StudySessionUiState.Active
+        controller.selectQuizOption(active().card.quiz!!.correctAnswer)
+        advanceUntilIdle()
+        controller.finishAndExit {}
+        advanceUntilIdle()
+        assertEquals(1, store._sessions.value.single().total)
+        assertEquals(1, store._sessions.value.single().correct)
+    }
+
+    @Test
+    fun collectionExcludesSuspendedAndBuriedCards() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        catalog.addKanji(makeDetail(1, "水", "water", "みず"))
+        catalog.addKanji(makeDetail(2, "火", "fire", "ひ"))
+        catalog.addKanji(makeDetail(3, "木", "tree", "き"))
+        val setId = store.createSet("Kanji", listOf("水", "火", "木"), emptyList())
+        store.setSuspended(ReviewType.KANJI, "水", true)
+        store.buryUntil(ReviewType.KANJI, "火", clock.millis() + 60_000L, clock.millis())
+        val controller = StudySessionController(
+            spec = SessionSpec.Collection(setId), mode = SessionMode.CARDS,
+            catalog = catalog, store = store, clock = clock, randomSeed = 1L, scope = this,
+        )
+        advanceUntilIdle()
+        fun active() = controller.state.value as StudySessionUiState.Active
+        assertEquals("木", active().card.summary.character)
+    }
+
+    @Test
+    fun undoDoesNotReplayBuriedCard() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        catalog.addKanji(makeDetail(1, "水", "water", "みず"))
+        catalog.addKanji(makeDetail(2, "火", "fire", "ひ"))
+        catalog.addKanji(makeDetail(3, "木", "tree", "き"))
+        val setId = store.createSet("Kanji", listOf("水", "火", "木"), emptyList())
+        val controller = StudySessionController(
+            spec = SessionSpec.Collection(setId), mode = SessionMode.CARDS,
+            catalog = catalog, store = store, clock = clock, randomSeed = 1L, scope = this,
+        )
+        advanceUntilIdle()
+        fun active() = controller.state.value as StudySessionUiState.Active
+        controller.reveal()
+        controller.rate(Rating.GOOD)
+        advanceUntilIdle()
+        controller.buryCurrentCard()
+        advanceUntilIdle()
+        controller.undoLastRating()
+        advanceUntilIdle()
+        controller.reveal()
+        controller.rate(Rating.GOOD)
+        advanceUntilIdle()
+        assertEquals("木", active().card.summary.character)
+    }
+
+    @Test
+    fun undoDoesNotReplaySuspendedCard() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        catalog.addKanji(makeDetail(1, "水", "water", "みず"))
+        catalog.addKanji(makeDetail(2, "火", "fire", "ひ"))
+        catalog.addKanji(makeDetail(3, "木", "tree", "き"))
+        val setId = store.createSet("Kanji", listOf("水", "火", "木"), emptyList())
+        val controller = StudySessionController(
+            spec = SessionSpec.Collection(setId), mode = SessionMode.CARDS,
+            catalog = catalog, store = store, clock = clock, randomSeed = 1L, scope = this,
+        )
+        advanceUntilIdle()
+        fun active() = controller.state.value as StudySessionUiState.Active
+        controller.reveal()
+        controller.rate(Rating.GOOD)
+        advanceUntilIdle()
+        controller.suspendCurrentCard()
+        advanceUntilIdle()
+        controller.undoLastRating()
+        advanceUntilIdle()
+        controller.reveal()
+        controller.rate(Rating.GOOD)
+        advanceUntilIdle()
+        assertEquals("木", active().card.summary.character)
+    }
 }

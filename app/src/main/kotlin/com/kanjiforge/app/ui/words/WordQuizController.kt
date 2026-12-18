@@ -194,7 +194,7 @@ class WordQuizController(
                     }
                     WordSessionSource.COLLECTION -> {
                         val members = store.getSetItems(setId.orEmpty())
-                            .filter { it.type == ReviewType.WORD }
+                            .filter { it.type == ReviewType.WORD && it.itemId !in hiddenIds }
                             .mapNotNull { it.itemId.toLongOrNull() }
                         val resolved = catalog.getWords(members)
                         selectedQueue = members.mapNotNull { resolved[it] }
@@ -291,8 +291,7 @@ class WordQuizController(
                     previousReview = previousReview,
                     wasCorrect = wasCorrect,
                 )
-                answeredCount += 1
-                if (wasCorrect) correctCount += 1
+                countAnswer(wasCorrect)
 
                 advanceToNextOrComplete(prefs = store.preferences.first())
             } catch (error: Exception) {
@@ -365,6 +364,7 @@ class WordQuizController(
                         now = clock.millis(),
                     )
                 }
+                countAnswer(isCorrect)
                 val updatedCard = card.copy(
                     selectedAnswer = option.orEmpty(),
                     didNotKnow = option.isNullOrBlank(),
@@ -410,6 +410,7 @@ class WordQuizController(
                 } else {
                     trimmed
                 }
+                countAnswer(isCorrect)
                 val updatedCard = card.copy(
                     selectedAnswer = displayInput,
                     didNotKnow = false,
@@ -425,6 +426,11 @@ class WordQuizController(
                 if (latest != null) _state.value = latest.copy(isSubmitting = false)
             }
         }
+    }
+
+    private fun countAnswer(wasCorrect: Boolean) {
+        answeredCount += 1
+        if (wasCorrect) correctCount += 1
     }
 
     fun buryCurrentCard() {
@@ -443,7 +449,7 @@ class WordQuizController(
                     .toInstant()
                     .toEpochMilli()
                 store.buryUntil(ReviewType.WORD, current.card.word.id.toString(), tomorrowStart, now)
-                advanceToNextOrComplete(prefs = store.preferences.first())
+                advanceToNextOrComplete(prefs = store.preferences.first(), removeCurrent = true)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 val latest = _state.value as? WordQuizUiState.Active
@@ -459,7 +465,7 @@ class WordQuizController(
         scope.launch {
             try {
                 store.setSuspended(ReviewType.WORD, current.card.word.id.toString(), true, clock.millis())
-                advanceToNextOrComplete(prefs = store.preferences.first())
+                advanceToNextOrComplete(prefs = store.preferences.first(), removeCurrent = true)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 val latest = _state.value as? WordQuizUiState.Active
@@ -481,8 +487,6 @@ class WordQuizController(
                     queue.add(card.word)
                     retriedWordIds = retriedWordIds + card.word.id
                 }
-                answeredCount += 1
-                if (card.wasCorrect) correctCount += 1
 
                 advanceToNextOrComplete(prefs = prefs)
             } catch (error: Exception) {
@@ -493,8 +497,13 @@ class WordQuizController(
         }
     }
 
-    private suspend fun advanceToNextOrComplete(prefs: com.kanjiforge.app.domain.StudyPreferences) {
-        val nextIndex = currentIndex + 1
+    private suspend fun advanceToNextOrComplete(
+        prefs: com.kanjiforge.app.domain.StudyPreferences,
+        removeCurrent: Boolean = false,
+    ) {
+        // Undo can rewind past this card. Keep earlier snapshot indices intact.
+        if (removeCurrent) queue.removeAt(currentIndex)
+        val nextIndex = if (removeCurrent) currentIndex else currentIndex + 1
         if (nextIndex >= queue.size) {
             finishIfAnswered()
             val (title, message, backLabel) = when (source) {

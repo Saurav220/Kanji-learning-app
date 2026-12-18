@@ -259,6 +259,7 @@ class StudySessionController(
                     previousReview = previousReview,
                     wasCorrect = wasCorrect,
                 )
+                countAnswer(wasCorrect)
                 advanceInternal(wasCorrect = wasCorrect, currentCard = current.card.summary)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -355,13 +356,12 @@ class StudySessionController(
                     didNotKnow = option.isNullOrBlank(),
                     wasCorrect = isCorrect,
                 )
-                val nextCorrect = correctCount + if (isCorrect) 1 else 0
-                val nextWrong = (answeredCount + 1 - nextCorrect).coerceAtLeast(0)
+                countAnswer(isCorrect)
                 _state.value = current.copy(
                     card = current.card.copy(quiz = updatedQuiz),
                     isSubmitting = false,
-                    correctCount = nextCorrect,
-                    wrongCount = nextWrong,
+                    correctCount = correctCount,
+                    wrongCount = answeredCount - correctCount,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -404,13 +404,12 @@ class StudySessionController(
                     didNotKnow = false,
                     wasCorrect = isCorrect,
                 )
-                val nextCorrect = correctCount + if (isCorrect) 1 else 0
-                val nextWrong = (answeredCount + 1 - nextCorrect).coerceAtLeast(0)
+                countAnswer(isCorrect)
                 _state.value = current.copy(
                     card = current.card.copy(quiz = updatedQuiz),
                     isSubmitting = false,
-                    correctCount = nextCorrect,
-                    wrongCount = nextWrong,
+                    correctCount = correctCount,
+                    wrongCount = answeredCount - correctCount,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -436,7 +435,7 @@ class StudySessionController(
                     .toInstant()
                     .toEpochMilli()
                 store.buryUntil(ReviewType.KANJI, current.card.summary.character, tomorrowStart, now)
-                skipCurrentCardInternal()
+                skipCurrentCardInternal(removeCurrent = true)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 val latest = _state.value as? StudySessionUiState.Active
@@ -452,7 +451,7 @@ class StudySessionController(
         scope.launch {
             try {
                 store.setSuspended(ReviewType.KANJI, current.card.summary.character, true, clock.millis())
-                skipCurrentCardInternal()
+                skipCurrentCardInternal(removeCurrent = true)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 val latest = _state.value as? StudySessionUiState.Active
@@ -476,9 +475,11 @@ class StudySessionController(
         }
     }
 
-    private suspend fun skipCurrentCardInternal() {
+    private suspend fun skipCurrentCardInternal(removeCurrent: Boolean = false) {
         val prefs = store.preferences.first()
-        val nextIndex = currentIndex + 1
+        // Undo can rewind past this card. Keep earlier snapshot indices intact.
+        if (removeCurrent) queue.removeAt(currentIndex)
+        val nextIndex = if (removeCurrent) currentIndex else currentIndex + 1
         if (nextIndex >= queue.size) {
             completed = true
             finishIfAnswered()
@@ -575,6 +576,11 @@ class StudySessionController(
         }
     }
 
+    private fun countAnswer(wasCorrect: Boolean) {
+        answeredCount += 1
+        if (wasCorrect) correctCount += 1
+    }
+
     private suspend fun advanceInternal(wasCorrect: Boolean, currentCard: KanjiSummary) {
         val prefs = store.preferences.first()
         if (mode == SessionMode.QUIZ && !wasCorrect) {
@@ -587,8 +593,7 @@ class StudySessionController(
             queue = updated.first.toMutableList()
             missedCardIds = updated.second
         }
-        answeredCount += 1
-        if (wasCorrect) correctCount += 1
+
 
         val nextIndex = currentIndex + 1
         if (nextIndex >= queue.size) {
@@ -643,7 +648,8 @@ class StudySessionController(
         prioritizeNewKanji: Boolean = false,
     ): List<KanjiSummary> = when (spec) {
         is SessionSpec.Collection -> {
-            val items = store.getSetItems(spec.setId).filter { it.type == ReviewType.KANJI }
+            val items = store.getSetItems(spec.setId)
+                .filter { it.type == ReviewType.KANJI && it.itemId !in hiddenIds }
             val summaries = catalog.getKanjiSummaries(items.map { it.itemId })
             items.mapNotNull { summaries[it.itemId] }
         }

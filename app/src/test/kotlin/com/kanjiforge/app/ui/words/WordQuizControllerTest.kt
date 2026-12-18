@@ -378,4 +378,107 @@ class WordQuizControllerTest {
         assertEquals(4, listenActive.card.options.size)
         assertTrue(listenActive.card.correctAnswer in listenActive.card.options)
     }
+
+    @Test
+    fun exitAfterAnswerSavesScoreBeforeNext() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        (1L..4L).forEach { id ->
+            catalog.wordsById[id] = makeWord(id, "単語$id", "たんご$id", "tango$id", "term $id", jlpt = 5)
+        }
+        val setId = store.createSet("Words", emptyList(), listOf(1L, 2L, 3L))
+        val controller = WordQuizController(
+            level = 5, offset = null, batchSize = 10, source = WordSessionSource.COLLECTION,
+            setId = setId, studyMode = WordStudyMode.QUIZ_READING,
+            catalog = catalog, store = store, clock = clock, randomSeed = 1L, scope = this,
+        )
+        advanceUntilIdle()
+        fun active() = controller.state.value as WordQuizUiState.Active
+        controller.selectOption(active().card.correctAnswer)
+        advanceUntilIdle()
+        controller.finishAndExit {}
+        advanceUntilIdle()
+        assertEquals(1, store._sessions.value.single().total)
+        assertEquals(1, store._sessions.value.single().correct)
+    }
+
+    @Test
+    fun collectionExcludesSuspendedAndBuriedCards() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        (1L..4L).forEach { id ->
+            catalog.wordsById[id] = makeWord(id, "単語$id", "たんご$id", "tango$id", "term $id", jlpt = 5)
+        }
+        val setId = store.createSet("Words", emptyList(), listOf(1L, 2L, 3L))
+        store.setSuspended(ReviewType.WORD, "1", true)
+        store.buryUntil(ReviewType.WORD, "2", clock.millis() + 60_000L, clock.millis())
+        val controller = WordQuizController(
+            level = 5, offset = null, batchSize = 10, source = WordSessionSource.COLLECTION,
+            setId = setId, studyMode = WordStudyMode.FLASHCARDS,
+            catalog = catalog, store = store, clock = clock, randomSeed = 1L, scope = this,
+        )
+        advanceUntilIdle()
+        fun active() = controller.state.value as WordQuizUiState.Active
+        assertEquals(3L, active().card.word.id)
+    }
+
+    @Test
+    fun undoDoesNotReplayBuriedCard() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        (1L..4L).forEach { id ->
+            catalog.wordsById[id] = makeWord(id, "単語$id", "たんご$id", "tango$id", "term $id", jlpt = 5)
+        }
+        val setId = store.createSet("Words", emptyList(), listOf(1L, 2L, 3L))
+        val controller = WordQuizController(
+            level = 5, offset = null, batchSize = 10, source = WordSessionSource.COLLECTION,
+            setId = setId, studyMode = WordStudyMode.FLASHCARDS,
+            catalog = catalog, store = store, clock = clock, randomSeed = 1L, scope = this,
+        )
+        advanceUntilIdle()
+        fun active() = controller.state.value as WordQuizUiState.Active
+        controller.reveal()
+        controller.rate(Rating.GOOD)
+        advanceUntilIdle()
+        controller.buryCurrentCard()
+        advanceUntilIdle()
+        controller.undoLastRating()
+        advanceUntilIdle()
+        controller.reveal()
+        controller.rate(Rating.GOOD)
+        advanceUntilIdle()
+        assertEquals(3L, active().card.word.id)
+    }
+
+    @Test
+    fun undoDoesNotReplaySuspendedCard() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        (1L..4L).forEach { id ->
+            catalog.wordsById[id] = makeWord(id, "単語$id", "たんご$id", "tango$id", "term $id", jlpt = 5)
+        }
+        val setId = store.createSet("Words", emptyList(), listOf(1L, 2L, 3L))
+        val controller = WordQuizController(
+            level = 5, offset = null, batchSize = 10, source = WordSessionSource.COLLECTION,
+            setId = setId, studyMode = WordStudyMode.FLASHCARDS,
+            catalog = catalog, store = store, clock = clock, randomSeed = 1L, scope = this,
+        )
+        advanceUntilIdle()
+        fun active() = controller.state.value as WordQuizUiState.Active
+        controller.reveal()
+        controller.rate(Rating.GOOD)
+        advanceUntilIdle()
+        controller.suspendCurrentCard()
+        advanceUntilIdle()
+        controller.undoLastRating()
+        advanceUntilIdle()
+        controller.reveal()
+        controller.rate(Rating.GOOD)
+        advanceUntilIdle()
+        assertEquals(3L, active().card.word.id)
+    }
 }
