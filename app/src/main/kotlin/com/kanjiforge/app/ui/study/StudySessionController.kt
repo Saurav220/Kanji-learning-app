@@ -683,7 +683,7 @@ class StudySessionController(
             val byChar = catalog.getKanjiSummaries(trouble.map { it.id })
             trouble.mapNotNull { byChar[it.id] }
         }
-        SessionSpec.DailyReview -> {
+        SessionSpec.DueOnly, SessionSpec.DailyReview -> {
             val sessionCap = maxDailySessionSize.coerceIn(1, 200)
             val due = kanjiReviews.filter { it.dueAt <= now && it.id !in hiddenIds }.sortedBy { it.dueAt }.take(sessionCap)
             val dueByChar = catalog.getKanjiSummaries(due.map { it.id })
@@ -691,7 +691,7 @@ class StudySessionController(
             val seen = kanjiReviews.asSequence().map { it.id }.toSet() + hiddenIds
             val unseen = mutableListOf<KanjiSummary>()
             var pageOffset = 0
-            while (unseen.size < remainingNew && pageOffset < 7071) {
+            while (spec != SessionSpec.DueOnly && unseen.size < remainingNew) {
                 val page = catalog.searchKanji("", offset = pageOffset, limit = 100)
                 if (page.items.isEmpty()) break
                 unseen += page.items.filter { it.character !in seen }.take(remainingNew - unseen.size)
@@ -1055,6 +1055,11 @@ class StudySessionController(
             message = "Kanji with repeated lapses or high FSRS difficulty will appear here automatically.",
             backLabel = "Back to progress",
         )
+        SessionSpec.DueOnly -> StudySessionUiState.Empty(
+            title = "You’re all caught up.",
+            message = "No kanji reviews are due right now.",
+            backLabel = "Back to study",
+        )
         SessionSpec.DailyReview -> StudySessionUiState.Empty(
             title = "You’re all caught up.",
             message = "No due or new kanji are waiting right now. Choose a character from the library to practice it directly.",
@@ -1099,7 +1104,7 @@ class StudySessionController(
             correctCount = correct,
             backLabel = "Back to progress",
         )
-        SessionSpec.DailyReview -> StudySessionUiState.Complete(
+        SessionSpec.DueOnly, SessionSpec.DailyReview -> StudySessionUiState.Complete(
             title = "Session complete.",
             message = "$answered cards practiced.",
             mode = mode,

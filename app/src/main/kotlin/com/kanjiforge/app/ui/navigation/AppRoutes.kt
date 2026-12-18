@@ -64,6 +64,7 @@ data class StudySessionRoute(
         get() = quizPromptName?.let { runCatching { QuizPrompt.valueOf(it) }.getOrNull() }
 
     fun toSpec(): SessionSpec = when (specKind) {
+        SPEC_DUE -> SessionSpec.DueOnly
         SPEC_SINGLE -> SessionSpec.SingleKanji(code ?: 0)
         SPEC_TROUBLE -> SessionSpec.TroubleKanji
         SPEC_COLLECTION -> SessionSpec.Collection(setId.orEmpty())
@@ -77,6 +78,7 @@ data class StudySessionRoute(
     }
 
     companion object {
+        private const val SPEC_DUE = "due"
         private const val SPEC_DAILY = "daily"
         private const val SPEC_TROUBLE = "trouble"
         private const val SPEC_SINGLE = "single"
@@ -91,9 +93,9 @@ data class StudySessionRoute(
         ): StudySessionRoute {
             val promptName = if (mode == SessionMode.QUIZ) quizPrompt?.name else null
             return when (spec) {
-                SessionSpec.DailyReview -> StudySessionRoute(
+                SessionSpec.DueOnly, SessionSpec.DailyReview -> StudySessionRoute(
                     modeName = mode.name,
-                    specKind = SPEC_DAILY,
+                    specKind = if (spec == SessionSpec.DueOnly) SPEC_DUE else SPEC_DAILY,
                     quizPromptName = promptName,
                     cramMode = cramMode,
                 )
@@ -149,7 +151,7 @@ data class StudySessionRoute(
 )
 @Serializable data object OutlierLibraryRoute
 @Serializable data class TextAnalyzerRoute(val initialText: String = "")
-@Serializable data object SentenceReaderRoute
+@Serializable data class SentenceReaderRoute(val jlpt: Int? = null)
 @Serializable data object KanjiWallRoute
 @Serializable data class AudioCommuteRoute(val sourceName: String = "KANJI")
 @Serializable data object ProgressRoute

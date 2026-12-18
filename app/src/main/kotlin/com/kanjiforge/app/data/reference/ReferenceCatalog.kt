@@ -92,5 +92,7 @@ interface ReferenceCatalog : AutoCloseable {
 
     suspend fun listCandidateSentencesForKanji(kanjiCodes: Collection<Int>, limit: Int = 80): List<SentenceSummary>
 
+    suspend fun listKanjiCharacters(): Set<String>
+
     suspend fun countTotalKanji(): Int
 }

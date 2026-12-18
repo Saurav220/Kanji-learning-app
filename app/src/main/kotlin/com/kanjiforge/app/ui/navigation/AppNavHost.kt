@@ -528,8 +528,8 @@ private fun AppShell(
                         val vm = rememberVm("today") { TodayViewModel(studyCatalog) }
                         TodayScreen(
                             viewModel = vm,
-                            onStart = { mode ->
-                                launchSession(mode, SessionSpec.DailyReview)
+                            onStart = { mode, dueOnly ->
+                                launchSession(mode, if (dueOnly) SessionSpec.DueOnly else SessionSpec.DailyReview)
                             },
                             onKana = {
                                 navController.navigate(KanaLibraryRoute) { launchSingleTop = true }
@@ -549,8 +549,8 @@ private fun AppShell(
                                     ),
                                 )
                             },
-                            onSentenceReader = {
-                                navigateToTopLevel(SentenceReaderRoute)
+                            onSentenceReader = { jlpt ->
+                                navController.navigate(SentenceReaderRoute(jlpt))
                             },
                             onKanjiWall = {
                                 navigateToTopLevel(KanjiWallRoute)
@@ -772,7 +772,7 @@ private fun AppShell(
                             viewModel = vm,
                             onOpenKanji = { code -> navController.navigate(KanjiDetailRoute(code)) },
                             onOpenReading = {
-                                navController.navigate(SentenceReaderRoute) { launchSingleTop = true }
+                                navController.navigate(SentenceReaderRoute()) { launchSingleTop = true }
                             },
                         ) { mode, quizFocus, offset, batchSize, cramMode ->
                             launchSession(
@@ -1056,8 +1056,9 @@ private fun AppShell(
                         )
                     }
 
-                    composable<SentenceReaderRoute> {
-                        val vm = rememberVm("sentence-reader") { SentenceReaderViewModel(studyCatalog) }
+                    composable<SentenceReaderRoute> { entry ->
+                        val jlpt = entry.toRoute<SentenceReaderRoute>().jlpt
+                        val vm = rememberVm("sentence-reader-$jlpt") { SentenceReaderViewModel(studyCatalog, jlpt) }
                         SentenceReaderScreen(
                             viewModel = vm,
                             onPracticeKanji = { code ->

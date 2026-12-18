@@ -1,6 +1,5 @@
 package com.kanjiforge.app.domain
 
-import com.kanjiforge.app.data.reference.model.SequenceKanjiRef
 import com.kanjiforge.app.data.reference.model.StudyDeckLevel
 import java.time.DayOfWeek
 import java.time.Instant
@@ -129,15 +128,14 @@ object GuidedStudyMetrics {
     }
 
     fun computeGradedReadingLevels(
-        jlptRefs: Map<Int, List<SequenceKanjiRef>>,
-        kanjiReviews: List<ReviewRecord>,
+        sentenceIds: Map<Int, List<Long>>,
+        readIds: Set<Long>,
     ): List<GradedReadingLevelProgress> {
-        val studiedChars = kanjiReviews.map { it.id }.toSet()
         return (1..5).map { levelNumber ->
             val jlptLevel = 6 - levelNumber
-            val refs = jlptRefs[jlptLevel].orEmpty()
+            val refs = sentenceIds[jlptLevel].orEmpty()
             val totalCount = refs.size
-            val studiedCount = refs.count { it.character in studiedChars }
+            val studiedCount = refs.count { it in readIds }
             val progress = if (totalCount == 0) 0f else (studiedCount.toFloat() / totalCount).coerceIn(0f, 1f)
             GradedReadingLevelProgress(
                 levelNumber = levelNumber,

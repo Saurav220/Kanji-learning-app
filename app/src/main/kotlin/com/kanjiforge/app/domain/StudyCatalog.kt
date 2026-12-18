@@ -13,6 +13,11 @@ import com.kanjiforge.app.data.reference.model.WordFilter
 import com.kanjiforge.app.data.reference.model.WordSummary
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import com.kanjiforge.app.data.reference.model.SentenceSummary
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.catch
@@ -61,7 +66,11 @@ sealed interface TodayDashboardState {
         val gradedReadingLevels: List<GradedReadingLevelProgress> = emptyList(),
         val recentActivities: List<RecentActivityEntry> = emptyList(),
         val streakMap: StreakMapState = StreakMapState(),
-    ) : TodayDashboardState
+        val sessionLimit: Int = 20,
+    ) : TodayDashboardState {
+        val nextSessionSize: Int
+            get() = (if (dueKanji > 0) dueKanji else remainingNew).coerceAtMost(sessionLimit)
+    }
 }
 
 sealed interface ProgressState {
@@ -306,6 +315,8 @@ class StudyCatalog(
     private val store: StudyStore,
     private val clock: Clock = Clock.systemDefaultZone(),
     private val tickIntervalMs: Long = 60_000L,
+    initialReadIds: Set<Long> = emptySet(),
+    private val persistReadIds: (Set<Long>) -> Unit = {},
 ) {
     private val manualTick = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val scheduler = ReviewScheduler()
@@ -327,23 +338,66 @@ class StudyCatalog(
         manualTick.tryEmit(Unit)
     }
 
-    private data class TodayExtraInputs(
-        val cardStates: List<CardState>,
-        val confusions: List<ConfusionPair>,
+    private val readIds = MutableStateFlow(initialReadIds)
+    val readSentenceIds = readIds.asStateFlow()
+
+    @Synchronized
+    fun toggleSentenceRead(id: Long) {
+        val current = readIds.value
+        val next = if (id in current) current - id else current + id
+        persistReadIds(next)
+        readIds.value = next
+    }
+
+    private data class ReadingCatalog(
+        val levels: Map<Int, List<SentenceSummary>>,
+        val characters: Set<String>,
         val jlptRefs: Map<Int, List<SequenceKanjiRef>>,
         val radicalCount: Int,
     )
 
+    private val readingLock = Mutex()
+    private var readingCache: ReadingCatalog? = null
+
+    private suspend fun readingCatalog(): ReadingCatalog = readingLock.withLock {
+        readingCache?.let { return@withLock it }
+        val refs = reference.listStudyDeckRefs(StudySequenceFamily.JLPT)
+        val byChar = refs.values.flatten().associate { it.character to it.level }
+        val levels = (1..5).associateWith { level ->
+            val codes = refs[level].orEmpty().map { it.code }
+            if (codes.isEmpty()) return@associateWith emptyList()
+            // Grade by the hardest kanji, excluding characters outside the JLPT decks.
+            reference.listCandidateSentencesForKanji(codes, limit = 200)
+                .distinctBy { it.id }
+                .filter { sentence ->
+                    extractKanjiCharacters(sentence.plainText).minOfOrNull { byChar[it] ?: 0 } == level
+                }
+                .take(100)
+        }
+        ReadingCatalog(levels, reference.listKanjiCharacters(), refs, reference.countRadicals())
+            .also { readingCache = it }
+    }
+
+    private data class TodayExtraInputs(
+        val cardStates: List<CardState>,
+        val confusions: List<ConfusionPair>,
+        val catalog: ReadingCatalog,
+        val read: Set<Long>,
+    ) {
+        val jlptRefs get() = catalog.jlptRefs
+        val radicalCount get() = catalog.radicalCount
+    }
+
     fun observeTodayDashboard(): Flow<TodayDashboardState> {
         val catalogSnapshotFlow = cachedOneShot {
-            reference.listStudyDeckRefs(StudySequenceFamily.JLPT) to reference.countRadicals()
+            readingCatalog()
         }
         return combine(
             store.reviews,
             store.sessions,
             store.preferences,
-            combine(store.cardStates, store.confusionPairs, catalogSnapshotFlow) { cards, confusions, (jlptRefs, radicalCount) ->
-                TodayExtraInputs(cards, confusions, jlptRefs, radicalCount)
+            combine(store.cardStates, store.confusionPairs, catalogSnapshotFlow, readIds) { cards, confusions, catalog, read ->
+                TodayExtraInputs(cards, confusions, catalog, read)
             },
             clockTick,
         ) { reviews, sessions, prefs, extra, now ->
@@ -363,7 +417,11 @@ class StudyCatalog(
         val kanjiReviews = reviews.filter { it.type == ReviewType.KANJI }
         val newTodayRaw = kanjiReviews.count { it.firstReviewedAt >= localStart }
         val newTodayCapped = newTodayRaw.coerceAtMost(prefs.dailyNew)
-        val remainingNew = (prefs.dailyNew - newTodayCapped).coerceAtLeast(0)
+        val unavailable = kanjiReviews.mapTo(hiddenKanjiIds.toMutableSet()) { it.id }
+        val remainingNew = extra.catalog.characters.asSequence()
+            .filterNot { it in unavailable }
+            .take((prefs.dailyNew - newTodayCapped).coerceAtLeast(0))
+            .count()
         val dailyProgress = (newTodayCapped.toFloat() / prefs.dailyNew.coerceAtLeast(1)).coerceIn(0f, 1f)
 
         val intervals = listOf(
@@ -392,8 +450,8 @@ class StudyCatalog(
             zone = zone,
         )
         val gradedReadingLevels = GuidedStudyMetrics.computeGradedReadingLevels(
-            jlptRefs = extra.jlptRefs,
-            kanjiReviews = kanjiReviews,
+            sentenceIds = extra.catalog.levels.mapValues { (_, sentences) -> sentences.map { it.id } },
+            readIds = extra.read,
         )
         val decodedRecent = RecentActivityCodec.decode(prefs.recentActivityJson)
         val recentActivities = if (decodedRecent.isNotEmpty()) {
@@ -429,6 +487,7 @@ class StudyCatalog(
         )
 
         TodayDashboardState.Ready(
+            sessionLimit = prefs.maxSessionSize.coerceIn(1, 200),
             dueKanji = kanjiReviews.count { it.dueAt <= now && it.id !in hiddenKanjiIds },
             dueWords = reviews.count { it.type == ReviewType.WORD && it.dueAt <= now && it.id !in hiddenWordIds },
             reviewedToday = reviews.count { it.lastReviewedAt >= localStart },
@@ -1258,8 +1317,9 @@ class StudyCatalog(
             .catch { emit(KanjiWallState.Error(it.message ?: "Could not load Kanji Wall.")) }
     }
 
-    fun observeSentenceReader(): Flow<SentenceReaderState> {
+    fun observeSentenceReader(jlpt: Int? = null): Flow<SentenceReaderState> {
         val sentencesFlow = cachedOneShot {
+            if (jlpt != null) return@cachedOneShot readingCatalog().levels[jlpt].orEmpty()
             val reviewedCodes = store.reviews.first()
                 .filter { it.type == ReviewType.KANJI }
                 .mapNotNull { it.id.codePointAtOrNull() }

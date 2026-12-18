@@ -761,7 +761,7 @@ class SqliteReferenceCatalog private constructor(
                 "SELECT s.id,s.text,s.translation FROM kanji_sentence l " +
                     "JOIN sentences s ON s.id=l.sentence_id " +
                     "WHERE l.kanji_code IN ($placeholders) " +
-                    "GROUP BY s.id ORDER BY MAX(l.recommended) DESC, LENGTH(s.text) ASC LIMIT $safeLimit",
+                    "GROUP BY s.id ORDER BY MAX(l.recommended) DESC, LENGTH(s.text) ASC, s.id ASC LIMIT $safeLimit",
                 args,
             ).use { cursor ->
                 buildList {
@@ -776,7 +776,7 @@ class SqliteReferenceCatalog private constructor(
                     "JOIN sentences s ON s.id=l.sentence_id " +
                     "JOIN kanji k ON k.code=l.kanji_code " +
                     "WHERE k.jlpt=5 " +
-                    "GROUP BY s.id ORDER BY MAX(l.recommended) DESC, LENGTH(s.text) ASC LIMIT $safeLimit",
+                    "GROUP BY s.id ORDER BY MAX(l.recommended) DESC, LENGTH(s.text) ASC, s.id ASC LIMIT $safeLimit",
                 null,
             ).use { cursor ->
                 buildList {
@@ -785,6 +785,12 @@ class SqliteReferenceCatalog private constructor(
                     }
                 }
             }
+        }
+    }
+
+    override suspend fun listKanjiCharacters(): Set<String> = withContext(ioDispatcher) {
+        handle.rawQuery("SELECT character FROM kanji", null).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.text(0)) }
         }
     }
 

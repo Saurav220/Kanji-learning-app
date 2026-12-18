@@ -269,7 +269,7 @@ fun AppNavigationDrawerContent(
                         selected = selection == AppRouteKey.SENTENCE_READER,
                         onClick = {
                             haptics(KanjiHaptic.TICK)
-                            onNavigateTopLevel(SentenceReaderRoute)
+                            onNavigateTopLevel(SentenceReaderRoute())
                         },
                     )
                     DrawerMenuRow(

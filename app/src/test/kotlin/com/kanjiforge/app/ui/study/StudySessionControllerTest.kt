@@ -16,6 +16,12 @@ import com.kanjiforge.app.domain.ReviewType
 import com.kanjiforge.app.domain.SessionMode
 import com.kanjiforge.app.domain.SessionSpec
 import com.kanjiforge.app.domain.StudyPreferences
+import com.kanjiforge.app.domain.SentenceReaderState
+import com.kanjiforge.app.domain.StudyCatalog
+import com.kanjiforge.app.domain.TodayDashboardState
+import com.kanjiforge.app.ui.navigation.StudySessionRoute
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -27,6 +33,106 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StudySessionControllerTest {
+
+    @Test
+    fun dueOnlyRouteExcludesNewFutureAndHiddenEvenWhenNewIsPrioritized() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        store._preferences.value = StudyPreferences(prioritizeNewKanji = true)
+        listOf("日", "月", "水", "木").forEachIndexed { index, char ->
+            catalog.addKanji(makeDetail(index + 1, char, char))
+        }
+        for (char in listOf("日", "月")) {
+            store.recordReview(ReviewType.KANJI, char, Rating.AGAIN, clock.millis() - 3_600_000)
+        }
+        store.setSuspended(ReviewType.KANJI, "月", true)
+        store.recordReview(ReviewType.KANJI, "水", Rating.EASY, clock.millis())
+        val route = StudySessionRoute.from(SessionMode.CARDS, SessionSpec.DueOnly)
+        val controller = StudySessionController(
+            mode = route.mode, spec = route.toSpec(), catalog = catalog, store = store,
+            clock = clock, randomSeed = 1L, scope = this,
+        )
+        advanceUntilIdle()
+        val active = controller.state.value as StudySessionUiState.Active
+        assertEquals(1, active.total)
+        assertEquals("日", active.card.summary.character)
+    }
+
+    @Test
+    fun dashboardButtonRespectsSessionLimitAndKeepsBacklogVisible() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val store = FakeStudyStore(clock)
+        store._preferences.value = StudyPreferences(maxSessionSize = 1)
+        for (char in listOf("日", "月")) {
+            store.recordReview(ReviewType.KANJI, char, Rating.AGAIN, clock.millis() - 3_600_000)
+        }
+        val dashboard = StudyCatalog(FakeReferenceCatalog(), store, clock, tickIntervalMs = 0)
+            .observeTodayDashboard().filterIsInstance<TodayDashboardState.Ready>().first()
+        assertEquals(2, dashboard.dueKanji)
+        assertEquals(1, dashboard.nextSessionSize)
+        assertEquals(1, dashboard.copy(dueKanji = 0, remainingNew = 10).nextSessionSize)
+    }
+
+    @Test
+    fun dashboardLimitsNewCardsToAvailableCatalogAndDailyBudget() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        listOf("日", "月", "水", "木").forEachIndexed { index, char ->
+            catalog.addKanji(makeDetail(index + 1, char, char))
+        }
+        val study = StudyCatalog(catalog, store, clock, tickIntervalMs = 0)
+        suspend fun remaining() = study.observeTodayDashboard()
+            .filterIsInstance<TodayDashboardState.Ready>().first().remainingNew
+        store._preferences.value = StudyPreferences(dailyNew = 2)
+        store.recordReview(ReviewType.KANJI, "日", Rating.GOOD, clock.millis())
+        assertEquals(1, remaining())
+        store._preferences.value = StudyPreferences(dailyNew = 100)
+        store.setSuspended(ReviewType.KANJI, "月", true)
+        store.buryUntil(ReviewType.KANJI, "水", clock.millis() + 1000, clock.millis())
+        assertEquals(1, remaining())
+        store.setSuspended(ReviewType.KANJI, "木", true)
+        assertEquals(0, remaining())
+    }
+
+    @Test
+    fun gradedReaderUsesHardestKanjiAndIgnoresReviewHistoryForProgress() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+        val easy = makeDetail(1, "日", "day", sentenceRaw = "日です。")
+        val hard = makeDetail(2, "翼", "wing", sentenceRaw = "日の翼。")
+        catalog.addKanji(easy.copy(sentences = easy.sentences + hard.sentences))
+        catalog.addKanji(hard)
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 5] = listOf(easy.summary)
+        catalog.sequenceDecks[StudySequenceFamily.JLPT to 1] = listOf(hard.summary)
+        store.recordReview(ReviewType.KANJI, "日", Rating.GOOD, clock.millis())
+        val study = StudyCatalog(catalog, store, clock, tickIntervalMs = 0)
+        suspend fun sentences(level: Int) = study.observeSentenceReader(level)
+            .filterIsInstance<SentenceReaderState.Ready>().first().sentences.map { it.sentence.id }
+        assertEquals(listOf(1L), sentences(5))
+        assertEquals(listOf(2L), sentences(1))
+        val dashboard = study.observeTodayDashboard().filterIsInstance<TodayDashboardState.Ready>().first()
+        assertEquals(0, dashboard.gradedReadingLevels.first().percentRead)
+        study.toggleSentenceRead(1L)
+        val updated = study.observeTodayDashboard().filterIsInstance<TodayDashboardState.Ready>().first()
+        assertEquals(100, updated.gradedReadingLevels.first().percentRead)
+        assertEquals(0, updated.gradedReadingLevels.last().percentRead)
+    }
+
+    @Test
+    fun readMarksSurviveRecreationAndCanBeRemoved() {
+        val clock = MutableClock(1_700_000_000_000L)
+        var saved = emptySet<Long>()
+        fun open() = StudyCatalog(FakeReferenceCatalog(), FakeStudyStore(clock), clock,
+            initialReadIds = saved, persistReadIds = { saved = it })
+        open().toggleSentenceRead(42L)
+        assertEquals(setOf(42L), open().readSentenceIds.value)
+        open().toggleSentenceRead(42L)
+        assertTrue(open().readSentenceIds.value.isEmpty())
+    }
+
 
     private fun makeDetail(
         code: Int,

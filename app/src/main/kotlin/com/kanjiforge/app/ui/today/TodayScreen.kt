@@ -117,12 +117,12 @@ class TodayViewModel(private val studyCatalog: StudyCatalog) : ViewModel() {
 @Composable
 fun TodayScreen(
     viewModel: TodayViewModel,
-    onStart: (SessionMode) -> Unit,
+    onStart: (SessionMode, Boolean) -> Unit,
     onKana: () -> Unit,
     onBeginnerKanji: () -> Unit,
     onProgress: () -> Unit,
     onReviewDueWords: () -> Unit = {},
-    onSentenceReader: () -> Unit = {},
+    onSentenceReader: (Int) -> Unit = {},
     onKanjiWall: () -> Unit = {},
     onSettings: () -> Unit = {},
     onOpenRecentActivity: (RecentActivityEntry) -> Unit = {},
@@ -157,12 +157,12 @@ fun TodayScreen(
 @Composable
 private fun TodayReadyContent(
     state: TodayDashboardState.Ready,
-    onStart: (SessionMode) -> Unit,
+    onStart: (SessionMode, Boolean) -> Unit,
     onKana: () -> Unit,
     onBeginnerKanji: () -> Unit,
     onProgress: () -> Unit,
     onReviewDueWords: () -> Unit,
-    onSentenceReader: () -> Unit,
+    onSentenceReader: (Int) -> Unit,
     onKanjiWall: () -> Unit,
     onSettings: () -> Unit,
     onOpenRecentActivity: (RecentActivityEntry) -> Unit,
@@ -178,7 +178,7 @@ private fun TodayReadyContent(
     var showGradedLevelDialog by rememberSaveable { mutableStateOf(false) }
 
     val gradedLevels = state.gradedReadingLevels.ifEmpty {
-        GuidedStudyMetrics.computeGradedReadingLevels(emptyMap(), emptyList())
+        GuidedStudyMetrics.computeGradedReadingLevels(emptyMap(), emptySet())
     }
     val selectedGradedLevel = gradedLevels.firstOrNull { it.levelNumber == selectedLevelNumber }
         ?: gradedLevels.first()
@@ -224,8 +224,8 @@ private fun TodayReadyContent(
                     onOpenInfo = { showGuidedInfoDialog = true },
                     onOpenMastery = onKanjiWall,
                     onOpenQuickSettings = { showQuickSettingsDialog = true },
-                    onStartMain = { onStart(SessionMode.CARDS) },
-                    onQuickQuiz = { onStart(SessionMode.QUIZ) },
+                    onStartMain = { onStart(SessionMode.CARDS, state.dueKanji > 0) },
+                    onQuickQuiz = { onStart(SessionMode.QUIZ, false) },
                 )
             }
         }
@@ -234,7 +234,7 @@ private fun TodayReadyContent(
                 GradedReadingSetsCard(
                     selected = selectedGradedLevel,
                     onSelectLevel = { showGradedLevelDialog = true },
-                    onStudy = onSentenceReader,
+                    onStudy = { onSentenceReader(selectedGradedLevel.jlptLevel) },
                 )
             }
         }
@@ -677,8 +677,8 @@ private fun GuidedStudyCard(
             // Bottom action row: Quick Settings + Primary Start Button + Bolt Quick Quiz
             val mainEnabled = state.dueKanji > 0 || state.remainingNew > 0
             val mainLabel = when {
-                state.dueKanji > 0 -> "REVIEW KANJI (${state.dueKanji})"
-                state.remainingNew > 0 -> "START NEW KANJI (${state.remainingNew})"
+                state.dueKanji > 0 -> "REVIEW KANJI (${state.nextSessionSize})"
+                state.remainingNew > 0 -> "START NEW KANJI (${state.nextSessionSize})"
                 else -> "TODAY'S STUDY COMPLETE"
             }
 
@@ -1255,7 +1255,7 @@ private fun GradedLevelPickerDialog(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    "${level.percentRead}% read · ${level.studiedCount} / ${level.totalCount} kanji",
+                                    "${level.percentRead}% read · ${level.studiedCount} / ${level.totalCount} sentences",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

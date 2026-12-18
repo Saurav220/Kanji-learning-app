@@ -80,13 +80,17 @@ data class SentenceReaderUiState(
 
 class SentenceReaderViewModel(
     private val studyCatalog: StudyCatalog,
+    val jlpt: Int? = null,
 ) : ViewModel() {
-    private val filter = MutableStateFlow(ReaderFilter.RECOMMENDED)
+    val readIds = studyCatalog.readSentenceIds
+    fun toggleRead(id: Long) = studyCatalog.toggleSentenceRead(id)
+
+    private val filter = MutableStateFlow(if (jlpt == null) ReaderFilter.RECOMMENDED else ReaderFilter.ALL)
     private val showTranslations = MutableStateFlow(false)
     private val quickInspect = MutableStateFlow<QuickInspectKanji?>(null)
 
     val uiState: StateFlow<SentenceReaderUiState> = combine(
-        studyCatalog.observeSentenceReader(),
+        studyCatalog.observeSentenceReader(jlpt),
         filter,
         showTranslations,
         quickInspect,
@@ -134,6 +138,7 @@ fun SentenceReaderScreen(
     onOpenFullKanji: (Int) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val readIds by viewModel.readIds.collectAsStateWithLifecycle()
     val globalFurigana = LocalShowFurigana.current
     val speechReady = LocalSpeechReady.current
     var showFurigana by remember(globalFurigana) { mutableStateOf(globalFurigana) }
@@ -167,7 +172,7 @@ fun SentenceReaderScreen(
         item(key = "reader-heading") {
             ScreenHeading(
                 "COMPREHENSIBLE INPUT",
-                "Sentence reader",
+                viewModel.jlpt?.let { "Level ${6 - it} · JLPT N$it" } ?: "Sentence reader",
                 "Natural sentences sorted by how many kanji you already know — ideal for i+1 immersion.",
             )
         }
@@ -255,6 +260,8 @@ fun SentenceReaderScreen(
                     ) { entry ->
                         ImmersionSentenceCard(
                             entry = entry,
+                            isRead = entry.sentence.id in readIds,
+                            onToggleRead = { viewModel.toggleRead(entry.sentence.id) },
                             showFurigana = showFurigana,
                             globalShowTranslation = uiState.showTranslations,
                             speechReady = speechReady,
@@ -294,6 +301,8 @@ fun SentenceReaderScreen(
 @Composable
 private fun ImmersionSentenceCard(
     entry: ImmersionSentence,
+    isRead: Boolean,
+    onToggleRead: () -> Unit,
     showFurigana: Boolean,
     globalShowTranslation: Boolean,
     speechReady: Boolean,
@@ -387,6 +396,9 @@ private fun ImmersionSentenceCard(
                 }
             }
 
+            TextButton(onClick = onToggleRead) {
+                Text(if (isRead) "Read · Mark as unread" else "Mark as read")
+            }
             if (entry.sentence.translation.isNotBlank()) {
                 if (showTranslation) {
                     Text(

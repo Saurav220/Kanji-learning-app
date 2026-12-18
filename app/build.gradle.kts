@@ -14,8 +14,8 @@ android {
         applicationId = "com.kanjiforge.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 7
-        versionName = "1.3.3"
+        versionCode = 8
+        versionName = "1.3.4"
     }
 
     buildTypes {

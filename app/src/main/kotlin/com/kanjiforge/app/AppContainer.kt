@@ -41,13 +41,21 @@ class AppContainer(appContext: Context) {
 
     val speechSpeaker: SpeechSpeaker = AndroidSpeechSpeaker(appContext, initScope = applicationScope)
 
+    private val readingPrefs = appContext.getSharedPreferences("graded_reading", Context.MODE_PRIVATE)
     private var cachedPair: Pair<ReferenceCatalog, StudyCatalog>? = null
 
     @Synchronized
     fun studyCatalogFor(reference: ReferenceCatalog): StudyCatalog {
         val current = cachedPair
         if (current != null && current.first === reference) return current.second
-        val created = StudyCatalog(reference = reference, store = studyStore, clock = clock)
+        val created = StudyCatalog(
+            reference = reference, store = studyStore, clock = clock,
+            initialReadIds = readingPrefs.getStringSet("read", emptySet()).orEmpty()
+                .mapNotNull { it.toLongOrNull() }.toSet(),
+            persistReadIds = { ids ->
+                readingPrefs.edit().putStringSet("read", ids.map { it.toString() }.toSet()).apply()
+            },
+        )
         cachedPair = reference to created
         return created
     }

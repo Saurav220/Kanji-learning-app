@@ -109,20 +109,10 @@ class GuidedStudyMetricsTest {
 
     @Test
     fun computeGradedReadingLevelsMapsLevelsOneToFiveFromJlptN5ToN1() {
-        val refs = mapOf(
-            5 to listOf(
-                SequenceKanjiRef(5, 1, "一"),
-                SequenceKanjiRef(5, 2, "二"),
-                SequenceKanjiRef(5, 3, "三"),
-                SequenceKanjiRef(5, 4, "四"),
-            ),
-            4 to listOf(
-                SequenceKanjiRef(4, 5, "駅"),
-                SequenceKanjiRef(4, 6, "銀"),
-            ),
+        val levels = GuidedStudyMetrics.computeGradedReadingLevels(
+            mapOf(5 to listOf(1L, 2L, 3L, 4L), 4 to listOf(5L, 6L)),
+            setOf(1L, 3L, 5L, 999L),
         )
-        val reviews = listOf(review("一"), review("三"), review("駅"))
-        val levels = GuidedStudyMetrics.computeGradedReadingLevels(refs, reviews)
 
         assertEquals(5, levels.size)
         assertEquals("Level 1", levels[0].title)
