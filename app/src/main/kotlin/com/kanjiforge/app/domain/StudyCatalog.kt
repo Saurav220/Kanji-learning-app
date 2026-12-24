@@ -67,6 +67,13 @@ sealed interface TodayDashboardState {
         val recentActivities: List<RecentActivityEntry> = emptyList(),
         val streakMap: StreakMapState = StreakMapState(),
         val sessionLimit: Int = 20,
+        val forgeRank: ForgeRank = ForgeGamificationEngine.rankForXp(0),
+        val dailyQuests: List<DailyForgeQuest> = emptyList(),
+        val streakShields: Int = 1,
+        val shieldedYesterday: Boolean = false,
+        val blitzBestScore: Int = 0,
+        val radicalForgeSolved: Int = 0,
+        val bestComboEver: Int = 0,
     ) : TodayDashboardState {
         val nextSessionSize: Int
             get() = (if (dueKanji > 0) dueKanji else remainingNew).coerceAtMost(sessionLimit)
@@ -91,6 +98,13 @@ sealed interface ProgressState {
         val topConfusions: List<ConfusionPair> = emptyList(),
         val confusionSummaries: Map<String, KanjiSummary> = emptyMap(),
         val sessions: List<SessionRecord>,
+        val forgeRank: ForgeRank = ForgeGamificationEngine.rankForXp(0),
+        val totalXp: Int = 0,
+        val bestComboEver: Int = 0,
+        val blitzBestScore: Int = 0,
+        val radicalForgeSolved: Int = 0,
+        val twinDuelWins: Int = 0,
+        val milestoneBadges: List<ForgeMilestoneBadge> = emptyList(),
     ) : ProgressState
 }
 
@@ -441,7 +455,13 @@ class StudyCatalog(
             DayActivity(date = date, count = count, isToday = date == today)
         }
 
-        val guidedLevel = GuidedStudyMetrics.computeLevel(kanjiReviews, sessions)
+        val profile = ForgeProfileCodec.decode(prefs.gamificationJson)
+        val totalXp = ForgeGamificationEngine.totalXp(kanjiReviews, sessions, profile)
+        val guidedLevel = ForgeGamificationEngine.computeGuidedLevel(totalXp)
+        val forgeRank = ForgeGamificationEngine.rankForXp(totalXp)
+        val dailyQuests = ForgeGamificationEngine.dailyQuestsFor(profile, today)
+        val protectedDates = ForgeGamificationEngine.protectedDatesSet(profile)
+        val shieldedYesterday = today.minusDays(1) in protectedDates
         val masteryBuckets = GuidedStudyMetrics.computeMasteryBuckets(kanjiReviews)
         val upcomingSchedule = GuidedStudyMetrics.computeUpcomingSchedule(
             kanjiReviews = kanjiReviews,
@@ -484,6 +504,7 @@ class StudyCatalog(
             today = today,
             zone = zone,
             minStudyMillisPerDay = if (prefs.streakRequiresTarget) prefs.dailyTargetMinutes * 60_000L else 0L,
+            protectedDates = protectedDates,
         )
 
         TodayDashboardState.Ready(
@@ -508,8 +529,37 @@ class StudyCatalog(
             gradedReadingLevels = gradedReadingLevels,
             recentActivities = recentActivities,
             streakMap = streakMap,
+            forgeRank = forgeRank,
+            dailyQuests = dailyQuests,
+            streakShields = profile.streakShields,
+            shieldedYesterday = shieldedYesterday,
+            blitzBestScore = profile.blitzBestScore,
+            radicalForgeSolved = profile.radicalForgeSolved,
+            bestComboEver = profile.bestComboEver,
         ) as TodayDashboardState
     }.emitLoadingOnce(TodayDashboardState.Loading)
+    }
+
+    suspend fun ensureStreakShieldApplied() {
+        val now = clock.millis()
+        val zone = clock.zone
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val prefs = store.preferences.first()
+        val profile = ForgeProfileCodec.decode(prefs.gamificationJson)
+        val reviews = store.reviews.first()
+        val sessions = store.sessions.first()
+        val minMillis = if (prefs.streakRequiresTarget) prefs.dailyTargetMinutes * 60_000L else 0L
+        val (updated, consumed) = ForgeGamificationEngine.evaluateStreakShield(
+            profile = profile,
+            reviews = reviews,
+            sessions = sessions,
+            today = today,
+            zone = zone,
+            minStudyMillisPerDay = minMillis,
+        )
+        if (consumed) {
+            store.updatePreferences { it.copy(gamificationJson = ForgeProfileCodec.encode(updated)) }
+        }
     }
 
     fun observeDrawerStats(): Flow<DrawerStatsState> {
@@ -551,9 +601,10 @@ class StudyCatalog(
         return combine(
             userInputsFlow,
             store.sessions,
+            store.preferences,
             jlptRefsFlow,
             clockTick,
-        ) { userInputs, sessions, jlptRefs, now ->
+        ) { userInputs, sessions, prefs, jlptRefs, now ->
             val reviews = userInputs.reviews
             val favorites = userInputs.favorites
             val cardStates = userInputs.cardStates
@@ -652,14 +703,28 @@ class StudyCatalog(
                 weeks = 16,
             )
 
+            val profile = ForgeProfileCodec.decode(prefs.gamificationJson)
+            val totalXp = ForgeGamificationEngine.totalXp(kanjiReviews, sessions, profile)
+            val forgeRank = ForgeGamificationEngine.rankForXp(totalXp)
+            val matureTotal = kanjiReviews.count { it.intervalDays >= 21.0 }
+            val protectedDates = ForgeGamificationEngine.protectedDatesSet(profile)
+            val effectiveActiveDates = activeDates + protectedDates.filter { !it.isAfter(today) }
+            val (effectiveCurrentStreak, effectiveLongestStreak) = computeStreaks(effectiveActiveDates, today)
+            val milestoneBadges = ForgeGamificationEngine.milestoneBadgesFor(
+                profile = profile,
+                totalStudiedKanji = kanjiReviews.size,
+                matureKanjiCount = matureTotal,
+                bestStreakDays = effectiveLongestStreak,
+            )
+
             ProgressState.Ready(
                 dueKanji = kanjiReviews.count { it.dueAt <= now && it.id !in hiddenKanjiIds },
                 dueWords = reviews.count { it.type == ReviewType.WORD && it.dueAt <= now && it.id !in hiddenWordIds },
                 favoriteKanji = favorites.count { it.type == ReviewType.KANJI },
                 favoriteWords = favorites.count { it.type == ReviewType.WORD },
                 reviewedToday = reviews.count { it.lastReviewedAt >= localStart },
-                currentStreakDays = currentStreak,
-                longestStreakDays = longestStreak,
+                currentStreakDays = effectiveCurrentStreak,
+                longestStreakDays = effectiveLongestStreak,
                 forecastNext7Days = forecast,
                 jlptMastery = mastery,
                 troubleKanji = troubleItems,
@@ -668,6 +733,13 @@ class StudyCatalog(
                 topConfusions = confusions,
                 confusionSummaries = confusionSummaries,
                 sessions = sessions,
+                forgeRank = forgeRank,
+                totalXp = totalXp,
+                bestComboEver = profile.bestComboEver,
+                blitzBestScore = profile.blitzBestScore,
+                radicalForgeSolved = profile.radicalForgeSolved,
+                twinDuelWins = profile.twinDuelWins,
+                milestoneBadges = milestoneBadges,
             ) as ProgressState
         }.emitLoadingOnce(ProgressState.Loading)
     }

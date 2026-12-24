@@ -5,12 +5,19 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -109,23 +116,32 @@ import com.kanjiforge.app.domain.StrokeMatchFeedback
 import com.kanjiforge.app.domain.StrokeMatcher
 import com.kanjiforge.app.domain.StrokePoint
 import com.kanjiforge.app.domain.SvgPathSampler
+import com.kanjiforge.app.domain.TanukiVoiceEngine
 import com.kanjiforge.app.domain.displayLabel
+import com.kanjiforge.app.ui.components.ComboFlameBadge
+import com.kanjiforge.app.ui.components.FloatingXpBadge
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.ForgeProgressBar
+import com.kanjiforge.app.ui.components.ForgeSoundCue
+import com.kanjiforge.app.ui.components.HankoSealStamp
 import com.kanjiforge.app.ui.components.JapaneseSpeechButton
 import com.kanjiforge.app.ui.components.KanjiDrawingPad
 import com.kanjiforge.app.ui.components.KanjiHaptic
+import com.kanjiforge.app.ui.components.LivingTanukiAvatar
 import com.kanjiforge.app.ui.components.LocalCharacterFontFamily
 import com.kanjiforge.app.ui.components.LocalDrawingPadMaxDp
 import com.kanjiforge.app.ui.components.LocalLargeExampleText
 import com.kanjiforge.app.ui.components.LocalLeftHanded
 import com.kanjiforge.app.ui.components.LocalShowNotesInLists
+import com.kanjiforge.app.ui.components.LocalSoundPlayer
 import com.kanjiforge.app.ui.components.LocalSpeechSpeaker
+import com.kanjiforge.app.ui.components.MemoryHookCard
 import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.MetricTile
 import com.kanjiforge.app.ui.components.RatingButtons
 import com.kanjiforge.app.ui.components.ReadingChipRow
 import com.kanjiforge.app.ui.components.RecessedKanjiFrame
+import com.kanjiforge.app.ui.components.SessionVictoryCeremony
 import com.kanjiforge.app.ui.components.SpeechBubbleTail
 import com.kanjiforge.app.ui.components.StrokeOrderControls
 import com.kanjiforge.app.ui.components.StrokePathCanvas
@@ -141,6 +157,7 @@ fun StudySessionScreen(
     viewModel: StudySessionViewModel,
     registerExitHandler: ((() -> Unit)?) -> Unit,
     onExit: () -> Unit,
+    onLaunchBlitz: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val exitCompleted by viewModel.exitCompleted.collectAsStateWithLifecycle()
@@ -209,44 +226,33 @@ fun StudySessionScreen(
             )
         }
         is StudySessionUiState.Complete -> {
-            val accuracy = if (current.answeredCount > 0) {
-                ((current.correctCount.toFloat() / current.answeredCount) * 100f).roundToInt()
-            } else {
-                0
-            }
-            SessionOutcomeShell(
-                icon = Icons.Outlined.CheckCircle,
-                accent = MaterialTheme.colorScheme.secondary,
+            SessionVictoryCeremony(
                 title = current.title,
-                message = current.message,
-                extraContent = {
-                    if (current.mode != SessionMode.CARDS) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            MetricTile(
-                                label = "Practiced",
-                                value = current.answeredCount.toString(),
-                                accent = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            MetricTile(
-                                label = "Accuracy",
-                                value = "$accuracy%",
-                                accent = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+                subtitle = current.message,
+                answeredCount = current.answeredCount,
+                correctCount = current.correctCount,
+                maxCombo = current.maxCombo,
+                xpEarned = current.xpEarned,
+                rank = current.currentRank,
+                totalXp = current.totalXp,
+                promotions = current.promotions,
+                missedKanji = current.missedKanji,
+                newlyCompletedQuests = current.newlyCompletedQuests,
+                newlyUnlockedBadges = current.newlyUnlockedBadges,
+                primaryActionLabel = if (current.missedKanji.isNotEmpty()) {
+                    "DRILL ${current.missedKanji.size} MISSED KANJI"
+                } else {
+                    null
                 },
-                actions = {
-                    Button(
-                        onClick = onExit,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                    ) { Text(current.backLabel) }
+                onPrimaryAction = if (current.missedKanji.isNotEmpty()) {
+                    viewModel::restartMissedOnly
+                } else {
+                    null
                 },
+                secondaryActionLabel = "PLAY 60s KANJI BLITZ",
+                onSecondaryAction = onLaunchBlitz,
+                doneLabel = current.backLabel,
+                onDone = onExit,
             )
         }
         is StudySessionUiState.Active -> {
@@ -262,6 +268,7 @@ fun StudySessionScreen(
                 onAdvanceQuiz = viewModel::advanceAfterQuiz,
                 onBuryCard = viewModel::buryCurrentCard,
                 onSuspendCard = viewModel::suspendCurrentCard,
+                onSaveInlineNote = viewModel::saveInlineNote,
             )
         }
     }
@@ -328,6 +335,7 @@ private fun ActiveSessionContent(
     onAdvanceQuiz: () -> Unit,
     onBuryCard: () -> Unit,
     onSuspendCard: () -> Unit,
+    onSaveInlineNote: (String) -> Unit = {},
 ) {
     val card = state.card
     val speech = LocalSpeechSpeaker.current
@@ -374,6 +382,7 @@ private fun ActiveSessionContent(
             onUndo = onUndo,
             onBuryCard = onBuryCard,
             onSuspendCard = onSuspendCard,
+            onSaveInlineNote = onSaveInlineNote,
         )
         return
     }
@@ -387,6 +396,7 @@ private fun ActiveSessionContent(
             onAdvanceQuiz = onAdvanceQuiz,
             onBuryCard = onBuryCard,
             onSuspendCard = onSuspendCard,
+            onSaveInlineNote = onSaveInlineNote,
         )
         return
     }
@@ -520,12 +530,19 @@ private fun ActiveSessionContent(
                     when (state.mode) {
                         SessionMode.CARDS, SessionMode.QUIZ -> Unit
                         SessionMode.WRITING -> {
+                            val activeSound = LocalSoundPlayer.current
                             RatingButtons(
                                 enabled = !state.isSubmitting,
                                 showHeader = false,
                                 previews = card.ratingPreviews,
                                 suggestedRating = writingSuggestedRating,
-                                onRate = onRate,
+                                onRate = { rating ->
+                                    activeSound.play(
+                                        if (rating == Rating.AGAIN) ForgeSoundCue.WRONG else ForgeSoundCue.CORRECT,
+                                        combo = if (rating == Rating.AGAIN) 0 else state.currentCombo + 1,
+                                    )
+                                    onRate(rating)
+                                },
                             )
                         }
                     }
@@ -550,13 +567,17 @@ private fun SrsGuidedStudyContent(
     onUndo: () -> Unit,
     onBuryCard: () -> Unit,
     onSuspendCard: () -> Unit,
+    onSaveInlineNote: (String) -> Unit = {},
 ) {
     val haptics = rememberKanjiHaptics()
+    val sound = LocalSoundPlayer.current
     val colors = KanjiForgeTheme.colors
     val speech = LocalSpeechSpeaker.current
     val scope = rememberCoroutineScope()
     val showStudyDetails = card.isNewCard || card.revealed
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
+    var editingNote by remember(state.index, card.summary.code) { mutableStateOf(false) }
+    var noteDraft by remember(state.index, card.summary.code, card.userNote) { mutableStateOf(card.userNote) }
 
     LaunchedEffect(state.index, card.summary.code) {
         if (pagerState.currentPage != 0) {
@@ -564,10 +585,13 @@ private fun SrsGuidedStudyContent(
         }
     }
 
-    val promptText = when {
-        card.isNewCard -> "Here's a new kanji. Take some time to study this now and you will be quizzed later."
-        !card.revealed -> "Try to recall the readings and meaning for this kanji, then tap to reveal."
-        else -> "How well did you remember this kanji? Rate your recall below."
+    val (tanukiMood, promptText) = remember(card.isNewCard, card.revealed, state.currentCombo, state.lastPromotion) {
+        TanukiVoiceEngine.sessionLine(
+            isNewCard = card.isNewCard,
+            revealed = card.revealed,
+            combo = state.currentCombo,
+            promotion = state.lastPromotion,
+        )
     }
 
     Column(
@@ -591,10 +615,9 @@ private fun SrsGuidedStudyContent(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.mascot_tanuki),
-                    contentDescription = "Guided Study mascot",
-                    modifier = Modifier.size(72.dp),
+                LivingTanukiAvatar(
+                    mood = tanukiMood,
+                    size = 72.dp,
                 )
                 Row(
                     modifier = Modifier.weight(1f),
@@ -621,15 +644,28 @@ private fun SrsGuidedStudyContent(
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                ComboFlameBadge(combo = state.currentCombo)
+                FloatingXpBadge(
+                    eventId = state.xpEventSeq,
+                    xpDelta = state.lastXpDelta,
+                    extraLabel = state.lastPromotion?.let { "${it.character} → ${it.toStage.label}" },
+                )
                 if (state.cramMode) {
                     MetaPill(
                         text = "CRAM",
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
-                    Spacer(Modifier.weight(1f))
+                }
+                Spacer(Modifier.weight(1f))
+                if (card.currentStage != com.kanjiforge.app.domain.KanjiMemoryStage.UNSEEN) {
+                    MetaPill(
+                        text = "${card.currentStage.sealKanji} ${card.currentStage.label}",
+                        containerColor = colors.successContainer.copy(alpha = 0.7f),
+                        contentColor = colors.onSuccessContainer,
+                    )
                 }
                 Text(
                     text = "#${card.summary.sequence ?: (state.index + 1)}",
@@ -637,7 +673,6 @@ private fun SrsGuidedStudyContent(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 card.summary.jlpt?.let { jlpt ->
-                    Spacer(Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -661,29 +696,82 @@ private fun SrsGuidedStudyContent(
                 .fillMaxWidth(),
         ) {
             if (!showStudyDetails) {
-                Column(
+                val swipeX = remember(state.index, card.summary.code) { Animatable(0f) }
+                val swipeThresholdPx = 240f
+                val showGoodHint = swipeX.value > 70f
+                val showAgainHint = swipeX.value < -70f
+
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clickable {
-                            haptics(KanjiHaptic.TAP)
-                            onReveal()
-                        }
-                        .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .pointerInput(state.index, card.summary.code, state.isSubmitting) {
+                            if (state.isSubmitting) return@pointerInput
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    scope.launch {
+                                        when {
+                                            swipeX.value >= swipeThresholdPx -> {
+                                                sound.play(ForgeSoundCue.CORRECT, combo = state.currentCombo + 1)
+                                                haptics(KanjiHaptic.CONFIRM)
+                                                onRate(Rating.GOOD)
+                                            }
+                                            swipeX.value <= -swipeThresholdPx -> {
+                                                sound.play(ForgeSoundCue.WRONG)
+                                                haptics(KanjiHaptic.REJECT)
+                                                onRate(Rating.AGAIN)
+                                            }
+                                        }
+                                        swipeX.animateTo(0f, tween(180))
+                                    }
+                                },
+                                onDragCancel = {
+                                    scope.launch { swipeX.animateTo(0f, tween(180)) }
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    scope.launch {
+                                        swipeX.snapTo((swipeX.value + dragAmount).coerceIn(-340f, 340f))
+                                    }
+                                },
+                            )
+                        },
                 ) {
-                    ThreeStyleKanjiShowcase(
-                        cardKey = state.index to card.summary.code,
-                        character = card.summary.character,
-                        strokePaths = card.detail.strokePaths,
-                        interactiveStrokes = false,
-                    )
-                    Spacer(Modifier.height(24.dp))
-                    Text(
-                        text = "Tap to reveal",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .offset { IntOffset(swipeX.value.roundToInt(), 0) }
+                            .rotate((swipeX.value / 48f).coerceIn(-8f, 8f))
+                            .clickable {
+                                sound.play(ForgeSoundCue.CARD_FLIP)
+                                haptics(KanjiHaptic.TAP)
+                                onReveal()
+                            }
+                            .padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        ThreeStyleKanjiShowcase(
+                            cardKey = state.index to card.summary.code,
+                            character = card.summary.character,
+                            strokePaths = card.detail.strokePaths,
+                            interactiveStrokes = false,
+                        )
+                        Spacer(Modifier.height(24.dp))
+                        Text(
+                            text = when {
+                                showGoodHint -> "Release → GOOD"
+                                showAgainHint -> "Release → AGAIN"
+                                else -> "Tap to reveal · Swipe ← Again / Good →"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (showGoodHint || showAgainHint) FontWeight.Bold else FontWeight.Normal,
+                            color = when {
+                                showGoodHint -> colors.ratingGood
+                                showAgainHint -> colors.ratingAgain
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                 }
             } else {
                 HorizontalPager(
@@ -697,6 +785,10 @@ private fun SrsGuidedStudyContent(
                             showRomaji = showRomaji,
                             simplifyReadings = state.simplifyReadings,
                             simplifyMeanings = state.simplifyMeanings,
+                            onEditNote = {
+                                noteDraft = card.userNote
+                                editingNote = true
+                            },
                         )
                         1 -> SrsStrokeOrderPage(card = card)
                         2 -> SrsVocabularyPage(card = card)
@@ -705,6 +797,43 @@ private fun SrsGuidedStudyContent(
                     }
                 }
             }
+        }
+
+        if (editingNote) {
+            AlertDialog(
+                onDismissRequest = { editingNote = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        "Memory note for ${card.summary.character}",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
+                text = {
+                    OutlinedTextField(
+                        value = noteDraft,
+                        onValueChange = { noteDraft = it },
+                        placeholder = { Text("Write a vivid image or story...") },
+                        minLines = 3,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                dismissButton = {
+                    TextButton(onClick = { editingNote = false }) { Text("Cancel") }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            editingNote = false
+                            onSaveInlineNote(noteDraft)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("Save") }
+                },
+            )
         }
 
         if (showStudyDetails) {
@@ -801,6 +930,7 @@ private fun SrsGuidedStudyContent(
                             SrsGearButton(onClick = onOpenOptionsDialog)
                             Button(
                                 onClick = {
+                                    sound.play(ForgeSoundCue.CARD_FLIP)
                                     haptics(KanjiHaptic.TAP)
                                     onReveal()
                                 },
@@ -843,7 +973,13 @@ private fun SrsGuidedStudyContent(
                             enabled = !state.isSubmitting,
                             showHeader = false,
                             previews = card.ratingPreviews,
-                            onRate = onRate,
+                            onRate = { rating ->
+                                sound.play(
+                                    if (rating == Rating.AGAIN) ForgeSoundCue.WRONG else ForgeSoundCue.CORRECT,
+                                    combo = if (rating == Rating.AGAIN) 0 else state.currentCombo + 1,
+                                )
+                                onRate(rating)
+                            },
                         )
                     }
                 }
@@ -1039,6 +1175,7 @@ private fun SrsOverviewPage(
     showRomaji: Boolean,
     simplifyReadings: Boolean = false,
     simplifyMeanings: Boolean = false,
+    onEditNote: (() -> Unit)? = null,
 ) {
     val rawMeaning = card.summary.meaning.ifBlank { card.detail.translation.ifBlank { "Meaning unavailable" } }
     val meaningText = if (simplifyMeanings) {
@@ -1062,14 +1199,14 @@ private fun SrsOverviewPage(
             interactiveStrokes = true,
         )
 
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(22.dp))
         SrsReadingTileRow(
             card = card,
             showRomaji = showRomaji,
             simplifyReadings = simplifyReadings,
         )
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         Text(
             text = meaningText,
             fontSize = 22.sp,
@@ -1077,6 +1214,14 @@ private fun SrsOverviewPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+
+        card.memoryHook?.let { hook ->
+            Spacer(Modifier.height(18.dp))
+            MemoryHookCard(
+                hook = hook,
+                onEditNote = onEditNote,
+            )
+        }
     }
 }
 
@@ -1415,10 +1560,12 @@ private fun MultipleChoiceQuizContent(
     onAdvanceQuiz: () -> Unit,
     onBuryCard: () -> Unit,
     onSuspendCard: () -> Unit,
+    onSaveInlineNote: (String) -> Unit = {},
 ) {
     val quiz = card.quiz ?: return
     val themeColors = KanjiForgeTheme.colors
     val haptics = rememberKanjiHaptics()
+    val sound = LocalSoundPlayer.current
     val speech = LocalSpeechSpeaker.current
     val speechReady by speech.isReady.collectAsStateWithLifecycle()
     val charFont = LocalCharacterFontFamily.current
@@ -1540,6 +1687,8 @@ private fun MultipleChoiceQuizContent(
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    ComboFlameBadge(combo = state.currentCombo)
+                    Spacer(Modifier.width(6.dp))
                     IconButton(
                         onClick = {
                             haptics(KanjiHaptic.TAP)
@@ -1585,6 +1734,12 @@ private fun MultipleChoiceQuizContent(
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            FloatingXpBadge(
+                eventId = state.xpEventSeq,
+                xpDelta = state.lastXpDelta,
+                extraLabel = state.lastPromotion?.let { "${it.character} → ${it.toStage.label}" },
+            )
             Spacer(Modifier.weight(1f))
             if (!answered && !quiz.isTyped) {
                 TextButton(
@@ -1808,7 +1963,12 @@ private fun MultipleChoiceQuizContent(
                             fontSize = 15,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                                haptics(if (option == quiz.correctAnswer) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
+                                val isRight = option == quiz.correctAnswer
+                                sound.play(
+                                    if (isRight) ForgeSoundCue.CORRECT else ForgeSoundCue.WRONG,
+                                    combo = if (isRight) state.currentCombo + 1 else 0,
+                                )
+                                haptics(if (isRight) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
                                 onSelectQuizOption(option)
                             },
                         )
@@ -1835,7 +1995,12 @@ private fun MultipleChoiceQuizContent(
                                     useSerif = isKanjiChoice,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        haptics(if (option == quiz.correctAnswer) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
+                                        val isRight = option == quiz.correctAnswer
+                                        sound.play(
+                                            if (isRight) ForgeSoundCue.CORRECT else ForgeSoundCue.WRONG,
+                                            combo = if (isRight) state.currentCombo + 1 else 0,
+                                        )
+                                        haptics(if (isRight) KanjiHaptic.CONFIRM else KanjiHaptic.REJECT)
                                         onSelectQuizOption(option)
                                     },
                                 )
@@ -1845,6 +2010,15 @@ private fun MultipleChoiceQuizContent(
                             }
                         }
                     }
+                }
+            }
+
+            if (answered && !quiz.wasCorrect) {
+                card.memoryHook?.let { hook ->
+                    MemoryHookCard(
+                        hook = hook,
+                        twinContrastOverride = card.confusedTwinContrast,
+                    )
                 }
             }
 
@@ -2013,6 +2187,7 @@ private fun WritingBody(
         }
     }
     val haptics = rememberKanjiHaptics()
+    val sound = LocalSoundPlayer.current
     var isDrawing by remember { mutableStateOf(false) }
     var guideLevel by remember(cardIndex, card.summary.code) { mutableStateOf(defaultGuide) }
     var drawnPaths by remember(cardIndex, card.summary.code) { mutableStateOf<List<List<Offset>>>(emptyList()) }
@@ -2105,15 +2280,18 @@ private fun WritingBody(
                             strokeScores = strokeScores + result.score
                             hintStrokeIndex = null
                             peekingStrokeIndex = null
-                            feedbackText = if (matchedStrokeCount >= strokes.size) {
+                            if (matchedStrokeCount >= strokes.size) {
+                                sound.play(ForgeSoundCue.FORGE_IGNITE)
                                 val pct = (strokeScores.average() * 100.0).roundToInt().coerceIn(0, 100)
-                                "All ${strokes.size} strokes matched ($pct% accuracy)!"
+                                feedbackText = "All ${strokes.size} strokes matched ($pct% accuracy)!"
                             } else {
-                                "Stroke $matchedStrokeCount of ${strokes.size} matched"
+                                sound.play(ForgeSoundCue.STROKE_SNAP, combo = matchedStrokeCount)
+                                feedbackText = "Stroke $matchedStrokeCount of ${strokes.size} matched"
                             }
                             drawnPaths = emptyList()
                         }
                         StrokeMatchFeedback.WRONG_DIRECTION -> {
+                            sound.play(ForgeSoundCue.WRONG)
                             haptics(KanjiHaptic.REJECT)
                             mistakes += 1
                             hintsUsed += 1
@@ -2122,6 +2300,7 @@ private fun WritingBody(
                             drawnPaths = emptyList()
                         }
                         StrokeMatchFeedback.MISMATCH -> {
+                            sound.play(ForgeSoundCue.WRONG)
                             haptics(KanjiHaptic.REJECT)
                             mistakes += 1
                             hintsUsed += 1
@@ -2135,6 +2314,20 @@ private fun WritingBody(
                 modifier = Modifier.matchParentSize(),
                 drawBackground = false,
             )
+            if (isGuidedComplete) {
+                val sealKanji = when {
+                    mistakes == 0 && (avgAccuracyPct ?: 0) >= 85 -> "秀"
+                    mistakes <= 2 -> "良"
+                    else -> "鍛"
+                }
+                HankoSealStamp(
+                    kanji = sealKanji,
+                    color = MaterialTheme.colorScheme.primary,
+                    size = 56.dp,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    animateEntrance = true,
+                )
+            }
             if (strokes.isEmpty()) {
                 Text(
                     "Stroke guide unavailable",

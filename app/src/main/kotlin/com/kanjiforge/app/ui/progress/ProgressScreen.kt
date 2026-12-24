@@ -60,6 +60,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.domain.DayForecast
+import com.kanjiforge.app.domain.ForgeMilestoneBadge
+import com.kanjiforge.app.domain.ForgeRank
 import com.kanjiforge.app.domain.JlptMasterySummary
 import com.kanjiforge.app.domain.ProgressState
 import com.kanjiforge.app.domain.SessionMode
@@ -70,6 +72,7 @@ import com.kanjiforge.app.domain.formatSessionTimestamp
 import com.kanjiforge.app.ui.components.EmptyMessage
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.ForgeProgressBar
+import com.kanjiforge.app.ui.components.HankoSealStamp
 import com.kanjiforge.app.ui.components.KanjiGlyphBadge
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalSnackbarHostState
@@ -104,6 +107,7 @@ fun ProgressScreen(
     onPracticeTroubleKanji: () -> Unit = {},
     onOpenKanji: (Int) -> Unit = {},
     onOpenKanjiWall: () -> Unit = {},
+    onOpenTwinDuel: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -203,6 +207,19 @@ fun ProgressScreen(
                         )
                     }
                 }
+                if (current.milestoneBadges.isNotEmpty()) {
+                    item(key = "progress-rank-badges") {
+                        ForgeRankAndBadgesCard(
+                            rank = current.forgeRank,
+                            totalXp = current.totalXp,
+                            bestComboEver = current.bestComboEver,
+                            blitzBestScore = current.blitzBestScore,
+                            radicalForgeSolved = current.radicalForgeSolved,
+                            twinDuelWins = current.twinDuelWins,
+                            badges = current.milestoneBadges,
+                        )
+                    }
+                }
                 if (current.forecastNext7Days.isNotEmpty()) {
                     item(key = "progress-forecast") {
                         ForecastCard(days = current.forecastNext7Days)
@@ -227,6 +244,7 @@ fun ProgressScreen(
                             pairs = current.topConfusions,
                             summaries = current.confusionSummaries,
                             onOpenKanji = onOpenKanji,
+                            onDuelTwins = onOpenTwinDuel,
                             onClear = viewModel::clearConfusions,
                         )
                     }
@@ -558,12 +576,139 @@ private fun ActivityHeatmapCard(cells: List<HeatmapCell>) {
     }
 }
 
+@Composable
+private fun ForgeRankAndBadgesCard(
+    rank: ForgeRank,
+    totalXp: Int,
+    bestComboEver: Int,
+    blitzBestScore: Int,
+    radicalForgeSolved: Int,
+    twinDuelWins: Int,
+    badges: List<ForgeMilestoneBadge>,
+) {
+    val colors = KanjiForgeTheme.colors
+    val haptics = rememberKanjiHaptics()
+    var selectedBadge by remember { mutableStateOf<ForgeMilestoneBadge?>(null) }
+    val unlockedCount = badges.count { it.unlocked }
+
+    ForgeCard {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            SectionLabel(
+                title = "Craft rank & hanko seals",
+                badge = "$unlockedCount/${badges.size}",
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = rank.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "$totalXp XP",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                ForgeProgressBar(progress = rank.progressForXp(totalXp), height = 6.dp)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MetaPill(text = "Combo ${bestComboEver}×", modifier = Modifier.weight(1f))
+                MetaPill(text = "Blitz $blitzBestScore", modifier = Modifier.weight(1f))
+                MetaPill(text = "Forge $radicalForgeSolved", modifier = Modifier.weight(1f))
+                MetaPill(text = "Duel $twinDuelWins", modifier = Modifier.weight(1f))
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                badges.chunked(5).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        row.forEach { badge ->
+                            val isSelected = selectedBadge?.id == badge.id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        haptics(KanjiHaptic.TICK)
+                                        selectedBadge = badge
+                                    }
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (badge.unlocked) {
+                                    HankoSealStamp(
+                                        kanji = badge.sealKanji,
+                                        color = if (isSelected) colors.ratingGood else MaterialTheme.colorScheme.primary,
+                                        size = 50.dp,
+                                        animateEntrance = false,
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .border(
+                                                1.dp,
+                                                if (isSelected) MaterialTheme.colorScheme.onSurfaceVariant else colors.cardBorder,
+                                                RoundedCornerShape(9.dp),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = badge.sealKanji,
+                                            fontFamily = FontFamily.Serif,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            selectedBadge?.let { badge ->
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "${badge.sealKanji} ${badge.title} — ${badge.requirement}" +
+                            if (badge.unlocked) " ✓" else " (Locked)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (badge.unlocked) colors.ratingGood else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConfusedPairsCard(
     pairs: List<ConfusionPair>,
     summaries: Map<String, KanjiSummary>,
     onOpenKanji: (Int) -> Unit,
+    onDuelTwins: () -> Unit,
     onClear: () -> Unit,
 ) {
     val haptics = rememberKanjiHaptics()
@@ -573,11 +718,19 @@ private fun ConfusedPairsCard(
                 title = "Most confused pairs",
                 badge = pairs.size.toString(),
                 trailing = {
-                    TextButton(onClick = {
-                        haptics(KanjiHaptic.TAP)
-                        onClear()
-                    }) {
-                        Text("Clear")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            onDuelTwins()
+                        }) {
+                            Text("Duel twins")
+                        }
+                        TextButton(onClick = {
+                            haptics(KanjiHaptic.TAP)
+                            onClear()
+                        }) {
+                            Text("Clear")
+                        }
                     }
                 },
             )

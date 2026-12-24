@@ -94,7 +94,14 @@ import com.kanjiforge.app.ui.progress.KanjiWallScreen
 import com.kanjiforge.app.ui.progress.KanjiWallViewModel
 import com.kanjiforge.app.ui.study.AudioCommuteScreen
 import com.kanjiforge.app.ui.study.AudioCommuteViewModel
+import com.kanjiforge.app.ui.arcade.KanjiBlitzScreen
+import com.kanjiforge.app.ui.arcade.KanjiBlitzViewModel
+import com.kanjiforge.app.ui.arcade.RadicalForgeScreen
+import com.kanjiforge.app.ui.arcade.RadicalForgeViewModel
+import com.kanjiforge.app.ui.arcade.TwinDuelScreen
+import com.kanjiforge.app.ui.arcade.TwinDuelViewModel
 import com.kanjiforge.app.ui.components.KanjiHaptic
+import com.kanjiforge.app.ui.components.LocalSoundPlayer
 import com.kanjiforge.app.ui.components.LocalAnimateStrokes
 import com.kanjiforge.app.ui.components.LocalAutoplayStrokeAnimations
 import com.kanjiforge.app.ui.components.LocalBrushStyle
@@ -190,6 +197,9 @@ fun KanjiForgeApp(
             LaunchedEffect(uiState.preferences.speechRate) {
                 container.speechSpeaker.setSpeechRate(uiState.preferences.speechRate)
             }
+            LaunchedEffect(uiState.preferences.soundEffectsEnabled) {
+                container.soundPlayer.setEnabled(uiState.preferences.soundEffectsEnabled)
+            }
             val charFontFamily = when (uiState.preferences.characterFont) {
                 CharacterFontStyle.SERIF -> FontFamily.Serif
                 CharacterFontStyle.SANS -> FontFamily.SansSerif
@@ -202,6 +212,7 @@ fun KanjiForgeApp(
             }
             CompositionLocalProvider(
                 LocalSpeechSpeaker provides container.speechSpeaker,
+                LocalSoundPlayer provides container.soundPlayer,
                 LocalSpeechReady provides speechReady,
                 LocalShowFurigana provides uiState.preferences.showFurigana,
                 LocalBrushStyle provides uiState.preferences.brushStyle,
@@ -265,6 +276,9 @@ private fun AppShell(
         currentRouteKey == AppRouteKey.WORD_QUIZ ||
         currentRouteKey == AppRouteKey.KANA_PRACTICE ||
         currentRouteKey == AppRouteKey.RADICAL_PRACTICE ||
+        currentRouteKey == AppRouteKey.KANJI_BLITZ ||
+        currentRouteKey == AppRouteKey.RADICAL_FORGE ||
+        currentRouteKey == AppRouteKey.TWIN_DUEL ||
         currentRouteKey == AppRouteKey.AUDIO_COMMUTE
 
     DisposableEffect(preferences.keepScreenOn, isInStudyScreen) {
@@ -393,6 +407,18 @@ private fun AppShell(
                         scope.launch { drawerState.close() }
                         launchSession(SessionMode.CARDS, SessionSpec.DailyReview)
                     },
+                    onOpenBlitz = {
+                        scope.launch { drawerState.close() }
+                        navController.navigate(KanjiBlitzRoute()) { launchSingleTop = true }
+                    },
+                    onOpenRadicalForge = {
+                        scope.launch { drawerState.close() }
+                        navController.navigate(RadicalForgeRoute()) { launchSingleTop = true }
+                    },
+                    onOpenTwinDuel = {
+                        scope.launch { drawerState.close() }
+                        navController.navigate(TwinDuelRoute()) { launchSingleTop = true }
+                    },
                     onToggleDayMode = {
                         scope.launch {
                             container.studyStore.updatePreferences { prefs ->
@@ -499,6 +525,9 @@ private fun AppShell(
                             AppRouteKey.WORD_QUIZ,
                             AppRouteKey.KANA_PRACTICE,
                             AppRouteKey.RADICAL_PRACTICE,
+                            AppRouteKey.KANJI_BLITZ,
+                            AppRouteKey.RADICAL_FORGE,
+                            AppRouteKey.TWIN_DUEL,
                             -> 880.dp
                             AppRouteKey.KANJI_DETAIL,
                             AppRouteKey.KANJI_LIST,
@@ -557,6 +586,15 @@ private fun AppShell(
                             },
                             onSettings = {
                                 navController.navigate(SettingsRoute) { launchSingleTop = true }
+                            },
+                            onOpenBlitz = {
+                                navController.navigate(KanjiBlitzRoute()) { launchSingleTop = true }
+                            },
+                            onOpenRadicalForge = {
+                                navController.navigate(RadicalForgeRoute()) { launchSingleTop = true }
+                            },
+                            onOpenTwinDuel = {
+                                navController.navigate(TwinDuelRoute()) { launchSingleTop = true }
                             },
                             onOpenRecentActivity = { entry ->
                                 when (entry.kind) {
@@ -827,6 +865,9 @@ private fun AppShell(
                             viewModel = vm,
                             registerExitHandler = { handler -> sessionExitHandler = handler },
                             onExit = { navController.popBackStack() },
+                            onLaunchBlitz = {
+                                navController.navigate(KanjiBlitzRoute()) { launchSingleTop = true }
+                            },
                         )
                     }
 
@@ -1076,6 +1117,39 @@ private fun AppShell(
                         )
                     }
 
+                    composable<KanjiBlitzRoute> { entry ->
+                        val route = entry.toRoute<KanjiBlitzRoute>()
+                        val vm = rememberVm("kanji-blitz-${route.initialJlpt}") {
+                            KanjiBlitzViewModel(reference, container.studyStore, container.clock, route.initialJlpt)
+                        }
+                        KanjiBlitzScreen(
+                            viewModel = vm,
+                            onDone = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable<RadicalForgeRoute> { entry ->
+                        val route = entry.toRoute<RadicalForgeRoute>()
+                        val vm = rememberVm("radical-forge-${route.initialJlpt}") {
+                            RadicalForgeViewModel(reference, container.studyStore, container.clock, route.initialJlpt)
+                        }
+                        RadicalForgeScreen(
+                            viewModel = vm,
+                            onDone = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable<TwinDuelRoute> { entry ->
+                        val route = entry.toRoute<TwinDuelRoute>()
+                        val vm = rememberVm("twin-duel-${route.focusConfusions}") {
+                            TwinDuelViewModel(reference, container.studyStore, container.clock, route.focusConfusions)
+                        }
+                        TwinDuelScreen(
+                            viewModel = vm,
+                            onDone = { navController.popBackStack() },
+                        )
+                    }
+
                     composable<AudioCommuteRoute> { entry ->
                         val route = entry.toRoute<AudioCommuteRoute>()
                         val source = runCatching { CommuteSource.valueOf(route.sourceName) }.getOrDefault(CommuteSource.KANJI)
@@ -1098,6 +1172,9 @@ private fun AppShell(
                             },
                             onOpenKanjiWall = {
                                 navigateToTopLevel(KanjiWallRoute)
+                            },
+                            onOpenTwinDuel = {
+                                navController.navigate(TwinDuelRoute(focusConfusions = true)) { launchSingleTop = true }
                             },
                         )
                     }
@@ -1133,6 +1210,9 @@ private fun DrawerContentHost(
     onOpenJlptLevel: (Int) -> Unit,
     onOpenAudioCommute: () -> Unit,
     onStartDailySrs: () -> Unit,
+    onOpenBlitz: () -> Unit,
+    onOpenRadicalForge: () -> Unit,
+    onOpenTwinDuel: () -> Unit,
     onToggleDayMode: () -> Unit,
 ) {
     var everOpened by remember { mutableStateOf(false) }
@@ -1156,6 +1236,9 @@ private fun DrawerContentHost(
         onOpenJlptLevel = onOpenJlptLevel,
         onOpenAudioCommute = onOpenAudioCommute,
         onStartDailySrs = onStartDailySrs,
+        onOpenBlitz = onOpenBlitz,
+        onOpenRadicalForge = onOpenRadicalForge,
+        onOpenTwinDuel = onOpenTwinDuel,
         onToggleDayMode = onToggleDayMode,
     )
 }
@@ -1245,6 +1328,9 @@ private fun NavDestination.toAppRouteKey(): AppRouteKey = when {
     hasRoute<TextAnalyzerRoute>() -> AppRouteKey.TEXT_ANALYZER
     hasRoute<SentenceReaderRoute>() -> AppRouteKey.SENTENCE_READER
     hasRoute<KanjiWallRoute>() -> AppRouteKey.KANJI_WALL
+    hasRoute<KanjiBlitzRoute>() -> AppRouteKey.KANJI_BLITZ
+    hasRoute<RadicalForgeRoute>() -> AppRouteKey.RADICAL_FORGE
+    hasRoute<TwinDuelRoute>() -> AppRouteKey.TWIN_DUEL
     hasRoute<AudioCommuteRoute>() -> AppRouteKey.AUDIO_COMMUTE
     hasRoute<ProgressRoute>() -> AppRouteKey.PROGRESS
     hasRoute<SettingsRoute>() -> AppRouteKey.SETTINGS

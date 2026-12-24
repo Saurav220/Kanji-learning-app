@@ -9,6 +9,16 @@ import com.kanjiforge.app.data.reference.model.KanjiSummary
 import com.kanjiforge.app.data.reference.model.QuizCandidateInfo
 import com.kanjiforge.app.domain.CardDirection
 import com.kanjiforge.app.domain.CardState
+import com.kanjiforge.app.domain.DailyForgeQuest
+import com.kanjiforge.app.domain.ForgeGamificationEngine
+import com.kanjiforge.app.domain.ForgeMilestoneBadge
+import com.kanjiforge.app.domain.ForgeProfileCodec
+import com.kanjiforge.app.domain.ForgeRank
+import com.kanjiforge.app.domain.GuidedLevelSummary
+import com.kanjiforge.app.domain.KanjiMemoryHook
+import com.kanjiforge.app.domain.KanjiMemoryStage
+import com.kanjiforge.app.domain.KanjiStagePromotion
+import com.kanjiforge.app.domain.MnemonicStoryEngine
 import com.kanjiforge.app.domain.QuizPrompt
 import com.kanjiforge.app.domain.Rating
 import com.kanjiforge.app.domain.ReviewRecord
@@ -63,6 +73,9 @@ data class StudyCardState(
     val ratingPreviews: Map<Rating, String> = emptyMap(),
     val userNote: String = "",
     val reviewIntervalDays: Double = 0.0,
+    val memoryHook: KanjiMemoryHook? = null,
+    val currentStage: KanjiMemoryStage = KanjiMemoryStage.UNSEEN,
+    val confusedTwinContrast: String? = null,
 )
 
 sealed interface StudySessionUiState {
@@ -87,6 +100,12 @@ sealed interface StudySessionUiState {
         val showRomaji: Boolean = true,
         val simplifyReadings: Boolean = false,
         val simplifyMeanings: Boolean = false,
+        val currentCombo: Int = 0,
+        val maxCombo: Int = 0,
+        val sessionXp: Int = 0,
+        val lastXpDelta: Int = 0,
+        val xpEventSeq: Int = 0,
+        val lastPromotion: KanjiStagePromotion? = null,
     ) : StudySessionUiState
 
     data class Empty(
@@ -102,6 +121,15 @@ sealed interface StudySessionUiState {
         val answeredCount: Int,
         val correctCount: Int,
         val backLabel: String,
+        val maxCombo: Int = 0,
+        val xpEarned: Int = 0,
+        val promotions: List<KanjiStagePromotion> = emptyList(),
+        val missedKanji: List<KanjiSummary> = emptyList(),
+        val newlyCompletedQuests: List<DailyForgeQuest> = emptyList(),
+        val newlyUnlockedBadges: List<ForgeMilestoneBadge> = emptyList(),
+        val currentRank: ForgeRank? = null,
+        val totalXp: Int = 0,
+        val levelSummary: GuidedLevelSummary? = null,
     ) : StudySessionUiState
 
     data class Error(val message: String) : StudySessionUiState
@@ -138,9 +166,22 @@ class StudySessionController(
     private var currentIndex = 0
     private var reviewedAtStart = emptySet<String>()
     private var missedCardIds = emptySet<String>()
+    private val missedKanjiByCode = linkedMapOf<Int, KanjiSummary>()
+    private val sessionPromotions = mutableListOf<KanjiStagePromotion>()
     private var undoStack = mutableListOf<UndoSnapshot>()
     private var answeredCount = 0
     private var correctCount = 0
+    private var currentCombo = 0
+    private var maxCombo = 0
+    private var sessionXp = 0
+    private var lastXpDelta = 0
+    private var xpEventSeq = 0
+    private var lastPromotion: KanjiStagePromotion? = null
+    private var lastNewlyClaimedQuests: List<DailyForgeQuest> = emptyList()
+    private var lastNewlyUnlockedBadges: List<ForgeMilestoneBadge> = emptyList()
+    private var lastRank: ForgeRank? = null
+    private var lastTotalXp: Int = 0
+    private var lastLevelSummary: GuidedLevelSummary? = null
     private var sessionSaved = false
     private var completed = false
     private var exitTriggered = false
@@ -158,9 +199,22 @@ class StudySessionController(
             _state.value = StudySessionUiState.Loading
             currentIndex = 0
             missedCardIds = emptySet()
+            missedKanjiByCode.clear()
+            sessionPromotions.clear()
             undoStack.clear()
             answeredCount = 0
             correctCount = 0
+            currentCombo = 0
+            maxCombo = 0
+            sessionXp = 0
+            lastXpDelta = 0
+            xpEventSeq = 0
+            lastPromotion = null
+            lastNewlyClaimedQuests = emptyList()
+            lastNewlyUnlockedBadges = emptyList()
+            lastRank = null
+            lastTotalXp = 0
+            lastLevelSummary = null
             completed = false
             sessionSaved = false
 
@@ -249,10 +303,45 @@ class StudySessionController(
                 val charId = current.card.summary.character
                 val previousReview = store.reviews.first()
                     .firstOrNull { it.type == ReviewType.KANJI && it.id == charId }
-                if (!cramMode) {
+                val updatedReview = if (!cramMode) {
                     store.recordReview(ReviewType.KANJI, charId, rating, clock.millis())
+                } else {
+                    null
                 }
                 val wasCorrect = rating == Rating.GOOD || rating == Rating.EASY
+                val isComboKeep = rating != Rating.AGAIN
+                if (isComboKeep) {
+                    currentCombo += 1
+                    if (currentCombo > maxCombo) maxCombo = currentCombo
+                    val baseXp = when (mode) {
+                        SessionMode.WRITING -> 15
+                        else -> if (rating == Rating.EASY) 12 else 10
+                    }
+                    val delta = ForgeGamificationEngine.xpForAction(baseXp, currentCombo)
+                    sessionXp += delta
+                    lastXpDelta = delta
+                    xpEventSeq += 1
+                } else {
+                    currentCombo = 0
+                    lastXpDelta = 0
+                    missedKanjiByCode[current.card.summary.code] = current.card.summary
+                }
+                lastPromotion = if (updatedReview != null) {
+                    val fromStage = ForgeGamificationEngine.stageFor(previousReview)
+                    val toStage = ForgeGamificationEngine.stageFor(updatedReview)
+                    if (toStage.rankOrder > fromStage.rankOrder && fromStage != KanjiMemoryStage.UNSEEN) {
+                        KanjiStagePromotion(
+                            character = charId,
+                            meaning = current.card.summary.meaning,
+                            fromStage = fromStage,
+                            toStage = toStage,
+                        ).also { sessionPromotions += it }
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
                 undoStack += UndoSnapshot(
                     index = current.index,
                     summary = current.card.summary,
@@ -266,6 +355,81 @@ class StudySessionController(
                 val latest = _state.value as? StudySessionUiState.Active
                 if (latest != null) _state.value = latest.copy(isSubmitting = false)
             }
+        }
+    }
+
+    fun saveInlineNote(text: String) {
+        val current = _state.value as? StudySessionUiState.Active ?: return
+        val charId = current.card.summary.character
+        scope.launch {
+            store.saveNote(ReviewType.KANJI, charId, text, clock.millis())
+            val latest = _state.value as? StudySessionUiState.Active ?: return@launch
+            if (latest.card.summary.character == charId) {
+                val updatedHook = MnemonicStoryEngine.buildMemoryHook(latest.card.detail, userNote = text)
+                _state.value = latest.copy(
+                    card = latest.card.copy(
+                        userNote = text.trim(),
+                        memoryHook = updatedHook,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun restartMissedOnly() {
+        val toDrill = missedKanjiByCode.values.toList()
+        if (toDrill.isEmpty()) return
+        scope.launch {
+            _state.value = StudySessionUiState.Loading
+            queue = toDrill.toMutableList()
+            currentIndex = 0
+            missedCardIds = emptySet()
+            missedKanjiByCode.clear()
+            sessionPromotions.clear()
+            undoStack.clear()
+            answeredCount = 0
+            correctCount = 0
+            currentCombo = 0
+            maxCombo = 0
+            sessionXp = 0
+            lastXpDelta = 0
+            xpEventSeq = 0
+            lastPromotion = null
+            completed = false
+            sessionSaved = false
+
+            val now = clock.millis()
+            val prefs = store.preferences.first()
+            val reviewsById = store.reviews.first()
+                .filter { it.type == ReviewType.KANJI }
+                .associateBy { it.id }
+            val firstCard = prepareCard(
+                index = 0,
+                summary = queue[0],
+                prefs = prefs,
+                reviewsById = reviewsById,
+                now = now,
+            )
+            val effectiveQuizFocus = if (mode == SessionMode.QUIZ) quizFocus ?: prefs.quizPrompt else null
+            _state.value = StudySessionUiState.Active(
+                card = firstCard,
+                index = 0,
+                total = queue.size,
+                mode = mode,
+                headerSubtitle = "Missed review · ${queue.size} ${if (queue.size == 1) "card" else "cards"}",
+                autoPlayAudio = prefs.autoPlayAudio,
+                quizFocus = effectiveQuizFocus,
+                isSubmitting = false,
+                canUndo = false,
+                guidedStrokeCheck = prefs.guidedStrokeCheck,
+                cramMode = cramMode,
+                quizTimerSeconds = prefs.quizTimerSeconds,
+                hideQuizReadingHints = prefs.hideQuizReadingHints,
+                autoAdvanceQuiz = prefs.autoAdvanceQuiz,
+                showRomaji = prefs.showRomaji,
+                simplifyReadings = prefs.simplifyReadings,
+                simplifyMeanings = prefs.simplifyMeanings,
+            )
         }
     }
 
@@ -337,20 +501,54 @@ class StudySessionController(
             try {
                 val now = clock.millis()
                 val isCorrect = option != null && option == quiz.correctAnswer
+                var contrastText: String? = null
                 if (!isCorrect && option != null) {
                     val confusedChar = quiz.optionToKanjiChar[option]
                     if (!confusedChar.isNullOrBlank() && confusedChar != current.card.summary.character) {
                         store.recordConfusion(current.card.summary.character, confusedChar, now)
+                        val confusedDetail = runCatching { catalog.getKanji(confusedChar) }.getOrNull()
+                        if (confusedDetail != null) {
+                            contrastText = MnemonicStoryEngine.buildTwinContrast(current.card.detail, confusedDetail)
+                        }
                     }
                 }
-                if (!cramMode) {
+                val previousReview = if (!cramMode) {
+                    store.reviews.first().firstOrNull { it.type == ReviewType.KANJI && it.id == current.card.summary.character }
+                } else null
+                val updatedReview = if (!cramMode) {
                     store.recordReview(
                         ReviewType.KANJI,
                         current.card.summary.character,
                         if (isCorrect) Rating.GOOD else Rating.AGAIN,
                         now,
                     )
+                } else null
+
+                if (isCorrect) {
+                    currentCombo += 1
+                    if (currentCombo > maxCombo) maxCombo = currentCombo
+                    val delta = ForgeGamificationEngine.xpForAction(10, currentCombo)
+                    sessionXp += delta
+                    lastXpDelta = delta
+                    xpEventSeq += 1
+                } else {
+                    currentCombo = 0
+                    lastXpDelta = 0
+                    missedKanjiByCode[current.card.summary.code] = current.card.summary
                 }
+                lastPromotion = if (updatedReview != null) {
+                    val fromStage = ForgeGamificationEngine.stageFor(previousReview)
+                    val toStage = ForgeGamificationEngine.stageFor(updatedReview)
+                    if (toStage.rankOrder > fromStage.rankOrder && fromStage != KanjiMemoryStage.UNSEEN) {
+                        KanjiStagePromotion(
+                            character = current.card.summary.character,
+                            meaning = current.card.summary.meaning,
+                            fromStage = fromStage,
+                            toStage = toStage,
+                        ).also { sessionPromotions += it }
+                    } else null
+                } else null
+
                 val updatedQuiz = quiz.copy(
                     selectedAnswer = option.orEmpty(),
                     didNotKnow = option.isNullOrBlank(),
@@ -358,10 +556,19 @@ class StudySessionController(
                 )
                 countAnswer(isCorrect)
                 _state.value = current.copy(
-                    card = current.card.copy(quiz = updatedQuiz),
+                    card = current.card.copy(
+                        quiz = updatedQuiz,
+                        confusedTwinContrast = contrastText,
+                    ),
                     isSubmitting = false,
                     correctCount = correctCount,
                     wrongCount = answeredCount - correctCount,
+                    currentCombo = currentCombo,
+                    maxCombo = maxCombo,
+                    sessionXp = sessionXp,
+                    lastXpDelta = lastXpDelta,
+                    xpEventSeq = xpEventSeq,
+                    lastPromotion = lastPromotion,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -399,6 +606,18 @@ class StudySessionController(
                 } else {
                     trimmed
                 }
+                if (isCorrect) {
+                    currentCombo += 1
+                    if (currentCombo > maxCombo) maxCombo = currentCombo
+                    val delta = ForgeGamificationEngine.xpForAction(12, currentCombo)
+                    sessionXp += delta
+                    lastXpDelta = delta
+                    xpEventSeq += 1
+                } else {
+                    currentCombo = 0
+                    lastXpDelta = 0
+                    missedKanjiByCode[current.card.summary.code] = current.card.summary
+                }
                 val updatedQuiz = quiz.copy(
                     selectedAnswer = displayInput,
                     didNotKnow = false,
@@ -410,6 +629,11 @@ class StudySessionController(
                     isSubmitting = false,
                     correctCount = correctCount,
                     wrongCount = answeredCount - correctCount,
+                    currentCombo = currentCombo,
+                    maxCombo = maxCombo,
+                    sessionXp = sessionXp,
+                    lastXpDelta = lastXpDelta,
+                    xpEventSeq = xpEventSeq,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -518,6 +742,10 @@ class StudySessionController(
                 showRomaji = prefs.showRomaji,
                 simplifyReadings = prefs.simplifyReadings,
                 simplifyMeanings = prefs.simplifyMeanings,
+                currentCombo = currentCombo,
+                maxCombo = maxCombo,
+                sessionXp = sessionXp,
+                xpEventSeq = xpEventSeq,
             )
         }
     }
@@ -543,16 +771,43 @@ class StudySessionController(
             if (!sessionSaved && answeredCount > 0) {
                 sessionSaved = true
                 withContext(NonCancellable) {
+                    val finishedAt = clock.millis()
                     store.finishSession(
                         SessionRecord(
                             id = sessionId,
                             mode = mode,
                             startedAt = startedAt,
-                            finishedAt = clock.millis(),
+                            finishedAt = finishedAt,
                             total = answeredCount,
                             correct = correctCount,
                         ),
                     )
+                    runCatching {
+                        val today = Instant.ofEpochMilli(finishedAt).atZone(clock.zone).toLocalDate()
+                        val prefs = store.preferences.first()
+                        val reviews = store.reviews.first().filter { it.type == ReviewType.KANJI }
+                        val sessions = store.sessions.first()
+                        val oldProfile = ForgeProfileCodec.decode(prefs.gamificationJson)
+                        val matureCount = reviews.count { it.intervalDays >= 21.0 }
+                        val bonusDelta = (sessionXp - correctCount * 10).coerceAtLeast(0)
+                        val update = ForgeGamificationEngine.recordActivity(
+                            currentProfile = oldProfile,
+                            today = today,
+                            reviewedDelta = answeredCount,
+                            maxComboHit = maxCombo,
+                            craftDelta = if (mode == SessionMode.WRITING) correctCount else 0,
+                            bonusXpDelta = bonusDelta,
+                            totalReviews = reviews.size,
+                            matureCount = matureCount,
+                        )
+                        store.updatePreferences { it.copy(gamificationJson = ForgeProfileCodec.encode(update.updatedProfile)) }
+                        val totalXp = ForgeGamificationEngine.totalXp(reviews, sessions, update.updatedProfile)
+                        lastNewlyClaimedQuests = update.newlyClaimedQuests
+                        lastNewlyUnlockedBadges = update.newlyUnlockedBadges
+                        lastTotalXp = totalXp
+                        lastRank = ForgeGamificationEngine.rankForXp(totalXp)
+                        lastLevelSummary = ForgeGamificationEngine.computeGuidedLevel(totalXp)
+                    }
                 }
             }
         }
@@ -634,6 +889,12 @@ class StudySessionController(
                 showRomaji = prefs.showRomaji,
                 simplifyReadings = prefs.simplifyReadings,
                 simplifyMeanings = prefs.simplifyMeanings,
+                currentCombo = currentCombo,
+                maxCombo = maxCombo,
+                sessionXp = sessionXp,
+                lastXpDelta = lastXpDelta,
+                xpEventSeq = xpEventSeq,
+                lastPromotion = lastPromotion,
             )
         }
     }
@@ -750,6 +1011,8 @@ class StudySessionController(
             ratingPreviews = previews,
             userNote = note,
             reviewIntervalDays = existingReview?.intervalDays ?: 0.0,
+            memoryHook = MnemonicStoryEngine.buildMemoryHook(detail, userNote = note),
+            currentStage = ForgeGamificationEngine.stageFor(existingReview),
         )
     }
 
@@ -1079,6 +1342,15 @@ class StudySessionController(
             answeredCount = answered,
             correctCount = correct,
             backLabel = "Back to sets",
+            maxCombo = maxCombo,
+            xpEarned = sessionXp,
+            promotions = sessionPromotions.toList(),
+            missedKanji = missedKanjiByCode.values.toList(),
+            newlyCompletedQuests = lastNewlyClaimedQuests,
+            newlyUnlockedBadges = lastNewlyUnlockedBadges,
+            currentRank = lastRank,
+            totalXp = lastTotalXp,
+            levelSummary = lastLevelSummary,
         )
         is SessionSpec.Collection -> StudySessionUiState.Complete(
             title = "Collection session complete.",
@@ -1087,6 +1359,15 @@ class StudySessionController(
             answeredCount = answered,
             correctCount = correct,
             backLabel = "Back to collection",
+            maxCombo = maxCombo,
+            xpEarned = sessionXp,
+            promotions = sessionPromotions.toList(),
+            missedKanji = missedKanjiByCode.values.toList(),
+            newlyCompletedQuests = lastNewlyClaimedQuests,
+            newlyUnlockedBadges = lastNewlyUnlockedBadges,
+            currentRank = lastRank,
+            totalXp = lastTotalXp,
+            levelSummary = lastLevelSummary,
         )
         is SessionSpec.SingleKanji -> StudySessionUiState.Complete(
             title = "Practice complete.",
@@ -1095,6 +1376,15 @@ class StudySessionController(
             answeredCount = answered,
             correctCount = correct,
             backLabel = "Back to character",
+            maxCombo = maxCombo,
+            xpEarned = sessionXp,
+            promotions = sessionPromotions.toList(),
+            missedKanji = missedKanjiByCode.values.toList(),
+            newlyCompletedQuests = lastNewlyClaimedQuests,
+            newlyUnlockedBadges = lastNewlyUnlockedBadges,
+            currentRank = lastRank,
+            totalXp = lastTotalXp,
+            levelSummary = lastLevelSummary,
         )
         SessionSpec.TroubleKanji -> StudySessionUiState.Complete(
             title = "Trouble kanji review complete.",
@@ -1103,6 +1393,15 @@ class StudySessionController(
             answeredCount = answered,
             correctCount = correct,
             backLabel = "Back to progress",
+            maxCombo = maxCombo,
+            xpEarned = sessionXp,
+            promotions = sessionPromotions.toList(),
+            missedKanji = missedKanjiByCode.values.toList(),
+            newlyCompletedQuests = lastNewlyClaimedQuests,
+            newlyUnlockedBadges = lastNewlyUnlockedBadges,
+            currentRank = lastRank,
+            totalXp = lastTotalXp,
+            levelSummary = lastLevelSummary,
         )
         SessionSpec.DueOnly, SessionSpec.DailyReview -> StudySessionUiState.Complete(
             title = "Session complete.",
@@ -1111,6 +1410,15 @@ class StudySessionController(
             answeredCount = answered,
             correctCount = correct,
             backLabel = "Back to study",
+            maxCombo = maxCombo,
+            xpEarned = sessionXp,
+            promotions = sessionPromotions.toList(),
+            missedKanji = missedKanjiByCode.values.toList(),
+            newlyCompletedQuests = lastNewlyClaimedQuests,
+            newlyUnlockedBadges = lastNewlyUnlockedBadges,
+            currentRank = lastRank,
+            totalXp = lastTotalXp,
+            levelSummary = lastLevelSummary,
         )
     }
 
@@ -1162,6 +1470,8 @@ class StudySessionViewModel(
     fun reveal() = controller.reveal()
     fun rate(rating: Rating) = controller.rate(rating)
     fun undoLastRating() = controller.undoLastRating()
+    fun saveInlineNote(text: String) = controller.saveInlineNote(text)
+    fun restartMissedOnly() = controller.restartMissedOnly()
     fun toggleGuidedStrokeCheck(enabled: Boolean) = controller.toggleGuidedStrokeCheck(enabled)
     fun selectQuizOption(option: String?) = controller.selectQuizOption(option)
     fun submitTypedAnswer(answer: String) = controller.submitTypedAnswer(answer)

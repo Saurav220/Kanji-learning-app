@@ -10,7 +10,9 @@ import com.kanjiforge.app.data.user.AppDatabase
 import com.kanjiforge.app.data.user.StudyRepository
 import com.kanjiforge.app.domain.StudyCatalog
 import com.kanjiforge.app.domain.StudyStore
+import com.kanjiforge.app.ui.components.AndroidForgeSoundPlayer
 import com.kanjiforge.app.ui.components.AndroidSpeechSpeaker
+import com.kanjiforge.app.ui.components.ForgeSoundPlayer
 import com.kanjiforge.app.ui.components.SpeechSpeaker
 import com.kanjiforge.app.widget.KanjiForgeWidgetProvider
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +44,7 @@ class AppContainer(appContext: Context) {
     val speechSpeaker: SpeechSpeaker = AndroidSpeechSpeaker(appContext, initScope = applicationScope)
 
     private val readingPrefs = appContext.getSharedPreferences("graded_reading", Context.MODE_PRIVATE)
+    val soundPlayer: ForgeSoundPlayer = AndroidForgeSoundPlayer(appContext, scope = applicationScope)
     private var cachedPair: Pair<ReferenceCatalog, StudyCatalog>? = null
 
     @Synchronized

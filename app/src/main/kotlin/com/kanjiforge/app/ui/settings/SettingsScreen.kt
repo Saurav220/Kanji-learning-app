@@ -1066,7 +1066,32 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
                 }
 
                 SettingsCategory.AUDIO -> {
+                    val soundPlayer = com.kanjiforge.app.ui.components.LocalSoundPlayer.current
                     SettingsSectionCard {
+                        SettingsSwitchRow(
+                            title = "Study sound effects",
+                            subtitle = "Play subtle Japanese koto chimes, bamboo snaps, and hanko stamps.",
+                            checked = prefs.soundEffectsEnabled,
+                            onCheckedChange = { enabled ->
+                                haptics(KanjiHaptic.TICK)
+                                viewModel.updatePreferences { it.copy(soundEffectsEnabled = enabled) }
+                                if (enabled) {
+                                    soundPlayer.setEnabled(true)
+                                    soundPlayer.play(com.kanjiforge.app.ui.components.ForgeSoundCue.CORRECT, combo = 4)
+                                }
+                            },
+                        )
+                        SettingsRowDivider()
+                        SettingsActionRow(
+                            title = "Preview chime",
+                            subtitle = "Play a sample pentatonic recall chime.",
+                            enabled = prefs.soundEffectsEnabled,
+                            onClick = {
+                                haptics(KanjiHaptic.TAP)
+                                soundPlayer.play(com.kanjiforge.app.ui.components.ForgeSoundCue.CORRECT, combo = 4)
+                            },
+                        )
+                        SettingsRowDivider()
                         SettingsSwitchRow(
                             title = "Auto-play pronunciation",
                             subtitle = "Speak Japanese readings aloud automatically when cards appear.",

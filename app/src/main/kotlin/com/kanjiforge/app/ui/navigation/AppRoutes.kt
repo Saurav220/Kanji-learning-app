@@ -153,6 +153,9 @@ data class StudySessionRoute(
 @Serializable data class TextAnalyzerRoute(val initialText: String = "")
 @Serializable data class SentenceReaderRoute(val jlpt: Int? = null)
 @Serializable data object KanjiWallRoute
+@Serializable data class KanjiBlitzRoute(val initialJlpt: Int? = null)
+@Serializable data class RadicalForgeRoute(val initialJlpt: Int? = null)
+@Serializable data class TwinDuelRoute(val focusConfusions: Boolean = true)
 @Serializable data class AudioCommuteRoute(val sourceName: String = "KANJI")
 @Serializable data object ProgressRoute
 @Serializable data object SettingsRoute
@@ -193,6 +196,9 @@ enum class AppRouteKey {
     TEXT_ANALYZER,
     SENTENCE_READER,
     KANJI_WALL,
+    KANJI_BLITZ,
+    RADICAL_FORGE,
+    TWIN_DUEL,
     AUDIO_COMMUTE,
     PROGRESS,
     SETTINGS,
@@ -227,6 +233,9 @@ fun resolveChrome(routeKey: AppRouteKey): TopBarConfig = when (routeKey) {
     AppRouteKey.TEXT_ANALYZER -> TopBarConfig("Text analyzer", isTopLevel = true, showSettings = true, showSearchFab = false)
     AppRouteKey.SENTENCE_READER -> TopBarConfig("Sentence reader", isTopLevel = true, showSettings = true, showSearchFab = false)
     AppRouteKey.KANJI_WALL -> TopBarConfig("Kanji wall", isTopLevel = true, showSettings = true, showSearchFab = false)
+    AppRouteKey.KANJI_BLITZ -> TopBarConfig("Kanji Blitz", isTopLevel = false, showSettings = false, showSearchFab = false)
+    AppRouteKey.RADICAL_FORGE -> TopBarConfig("Radical Forge", isTopLevel = false, showSettings = false, showSearchFab = false)
+    AppRouteKey.TWIN_DUEL -> TopBarConfig("Twin Duel", isTopLevel = false, showSettings = false, showSearchFab = false)
     AppRouteKey.AUDIO_COMMUTE -> TopBarConfig("Audio commute", isTopLevel = false, showSettings = false, showSearchFab = false)
     AppRouteKey.PROGRESS -> TopBarConfig("Progress", isTopLevel = true, showSettings = true, showSearchFab = false)
     AppRouteKey.SETTINGS -> TopBarConfig("Settings", isTopLevel = false, showSettings = false, showSearchFab = false)
@@ -245,6 +254,9 @@ fun drawerSelectionFor(routeKey: AppRouteKey): AppRouteKey = when (routeKey) {
     AppRouteKey.TEXT_ANALYZER -> AppRouteKey.TEXT_ANALYZER
     AppRouteKey.SENTENCE_READER -> AppRouteKey.SENTENCE_READER
     AppRouteKey.KANJI_WALL -> AppRouteKey.KANJI_WALL
+    AppRouteKey.KANJI_BLITZ -> AppRouteKey.TODAY
+    AppRouteKey.RADICAL_FORGE -> AppRouteKey.TODAY
+    AppRouteKey.TWIN_DUEL -> AppRouteKey.TODAY
     AppRouteKey.AUDIO_COMMUTE -> AppRouteKey.TODAY
     AppRouteKey.SETTINGS -> AppRouteKey.SETTINGS
 }

@@ -112,6 +112,8 @@ data class StudyPreferences(
     val includeSettingsInBackup: Boolean = true,
     val useUnderscoreBlank: Boolean = false,
     val ignoreSystemReduceMotion: Boolean = false,
+    val soundEffectsEnabled: Boolean = true,
+    val gamificationJson: String = "",
 ) {
     val effectiveThemeMode: ThemeMode
         get() = if (themeMode == ThemeMode.DARK && amoledDark) ThemeMode.AMOLED else themeMode

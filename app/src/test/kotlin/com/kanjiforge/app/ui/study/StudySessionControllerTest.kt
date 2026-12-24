@@ -1034,4 +1034,54 @@ class StudySessionControllerTest {
         advanceUntilIdle()
         assertEquals("木", active().card.summary.character)
     }
+
+    @Test
+    fun tracksComboXpInlineNoteAndRestartsMissedOnly() = runTest {
+        val clock = MutableClock(1_700_000_000_000L)
+        val catalog = FakeReferenceCatalog()
+        val store = FakeStudyStore(clock)
+
+        val sun = makeDetail(1, "日", "sun", "ニチ")
+        val moon = makeDetail(2, "月", "moon", "ゲツ")
+        catalog.addKanji(sun)
+        catalog.addKanji(moon)
+
+        val controller = StudySessionController(
+            mode = SessionMode.CARDS,
+            spec = SessionSpec.DailyReview,
+            catalog = catalog,
+            store = store,
+            clock = clock,
+            scope = this,
+        )
+        advanceUntilIdle()
+
+        val first = controller.state.value as StudySessionUiState.Active
+        assertEquals("日", first.card.summary.character)
+        controller.saveInlineNote("Golden sun inside a frame")
+        advanceUntilIdle()
+        val noted = controller.state.value as StudySessionUiState.Active
+        assertTrue(noted.card.memoryHook?.isPersonalNote == true)
+        assertEquals("Golden sun inside a frame", noted.card.memoryHook?.story)
+
+        controller.rate(Rating.GOOD)
+        advanceUntilIdle()
+        val second = controller.state.value as StudySessionUiState.Active
+        assertEquals(1, second.currentCombo)
+        assertEquals(10, second.sessionXp)
+
+        controller.rate(Rating.AGAIN)
+        advanceUntilIdle()
+        val complete = controller.state.value as StudySessionUiState.Complete
+        assertEquals(1, complete.maxCombo)
+        assertEquals(10, complete.xpEarned)
+        assertEquals(1, complete.missedKanji.size)
+        assertEquals("月", complete.missedKanji.first().character)
+
+        controller.restartMissedOnly()
+        advanceUntilIdle()
+        val replay = controller.state.value as StudySessionUiState.Active
+        assertEquals(1, replay.total)
+        assertEquals("月", replay.card.summary.character)
+    }
 }

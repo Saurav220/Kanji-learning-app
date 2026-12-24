@@ -108,6 +108,8 @@ class StudyRepository(
         val includeSettingsInBackup: Boolean = true,
         val useUnderscoreBlank: Boolean = false,
         val ignoreSystemReduceMotion: Boolean = false,
+        val soundEffectsEnabled: Boolean = true,
+        val gamificationJson: String = "",
     )
 
     private val extendedJson = Json {
@@ -468,6 +470,8 @@ class StudyRepository(
                     includeSettingsInBackup = updated.includeSettingsInBackup,
                     useUnderscoreBlank = updated.useUnderscoreBlank,
                     ignoreSystemReduceMotion = updated.ignoreSystemReduceMotion,
+                    soundEffectsEnabled = updated.soundEffectsEnabled,
+                    gamificationJson = updated.gamificationJson,
                 ),
             )
         }
@@ -646,6 +650,8 @@ class StudyRepository(
             includeSettingsInBackup = ext.includeSettingsInBackup,
             useUnderscoreBlank = ext.useUnderscoreBlank,
             ignoreSystemReduceMotion = ext.ignoreSystemReduceMotion,
+            soundEffectsEnabled = ext.soundEffectsEnabled,
+            gamificationJson = ext.gamificationJson,
         )
     }
 

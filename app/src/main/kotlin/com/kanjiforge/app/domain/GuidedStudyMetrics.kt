@@ -56,6 +56,7 @@ data class StreakMapDay(
     val reviewCount: Int,
     val studyMillis: Long,
     val isToday: Boolean,
+    val isShielded: Boolean = false,
 ) {
     val hasActivity: Boolean
         get() = reviewCount > 0 || studyMillis > 0L
@@ -74,9 +75,11 @@ object GuidedStudyMetrics {
     fun computeLevel(
         kanjiReviews: List<ReviewRecord>,
         sessions: List<SessionRecord>,
+        bonusXp: Int = 0,
     ): GuidedLevelSummary {
-        val totalXp = kanjiReviews.sumOf { it.repetitions.coerceAtLeast(1) * 10 } +
-            sessions.sumOf { it.correct.coerceAtLeast(0) * 2 }
+        val totalXp = (kanjiReviews.sumOf { it.repetitions.coerceAtLeast(1) * 10 } +
+            sessions.sumOf { it.correct.coerceAtLeast(0) * 2 } +
+            bonusXp.coerceAtLeast(0)).coerceAtLeast(0)
         val completedLevels = totalXp / XP_PER_LEVEL
         val tier = (completedLevels / SUB_LEVELS_PER_TIER) + 1
         val subLevel = (completedLevels % SUB_LEVELS_PER_TIER) + 1
@@ -217,6 +220,7 @@ object GuidedStudyMetrics {
         zone: ZoneId,
         dayCount: Int = 28,
         minStudyMillisPerDay: Long = 0L,
+        protectedDates: Set<LocalDate> = emptySet(),
     ): StreakMapState {
         val reviewDates = mutableMapOf<LocalDate, Int>()
         val durationByDate = mutableMapOf<LocalDate, Long>()
@@ -246,6 +250,7 @@ object GuidedStudyMetrics {
                 durationByDate.forEach { (d, ms) -> if (ms > 0L) add(d) }
             }
         }
+        val effectiveStreakDates = activeDates + protectedDates.filter { !it.isAfter(today) }
 
         val start = today.minusDays((dayCount - 1).toLong())
         val days = (0 until dayCount).map { offset ->
@@ -255,18 +260,19 @@ object GuidedStudyMetrics {
                 reviewCount = reviewDates[date] ?: 0,
                 studyMillis = durationByDate[date] ?: 0L,
                 isToday = date == today,
+                isShielded = date in protectedDates && date !in activeDates,
             )
         }
 
         val streakAnchor = when {
-            today in activeDates -> today
-            today.minusDays(1) in activeDates -> today.minusDays(1)
+            today in effectiveStreakDates -> today
+            today.minusDays(1) in effectiveStreakDates -> today.minusDays(1)
             else -> null
         }
         var currentStreak = 0
         streakAnchor?.let { anchor ->
             var cursor = anchor
-            while (cursor in activeDates) {
+            while (cursor in effectiveStreakDates) {
                 currentStreak += 1
                 cursor = cursor.minusDays(1)
             }
@@ -288,6 +294,7 @@ object GuidedStudyMetrics {
     }
 
     fun formatStreakDaySummary(day: StreakMapDay): String {
+        if (day.isShielded) return "Protected by Streak Shield"
         if (!day.hasActivity) return "No study history"
         val parts = mutableListOf<String>()
         if (day.reviewCount > 0) parts += "${day.reviewCount} studied"

@@ -67,6 +67,9 @@ fun AppNavigationDrawerContent(
     onOpenJlptLevel: (Int) -> Unit,
     onOpenAudioCommute: () -> Unit = {},
     onStartDailySrs: () -> Unit = {},
+    onOpenBlitz: () -> Unit = {},
+    onOpenRadicalForge: () -> Unit = {},
+    onOpenTwinDuel: () -> Unit = {},
     onToggleDayMode: () -> Unit,
 ) {
     val colors = KanjiForgeTheme.colors
@@ -310,6 +313,36 @@ fun AppNavigationDrawerContent(
                         onClick = {
                             haptics(KanjiHaptic.TICK)
                             onOpenAudioCommute()
+                        },
+                    )
+                    DrawerMenuRow(
+                        label = "Kanji Blitz",
+                        badgeText = "迅",
+                        badgeBackground = MaterialTheme.colorScheme.primary,
+                        selected = currentRouteKey == AppRouteKey.KANJI_BLITZ,
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            onOpenBlitz()
+                        },
+                    )
+                    DrawerMenuRow(
+                        label = "Radical Forge",
+                        badgeText = "錬",
+                        badgeBackground = MaterialTheme.colorScheme.tertiary,
+                        selected = currentRouteKey == AppRouteKey.RADICAL_FORGE,
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            onOpenRadicalForge()
+                        },
+                    )
+                    DrawerMenuRow(
+                        label = "Twin Duel",
+                        badgeText = "双",
+                        badgeBackground = MaterialTheme.colorScheme.secondary,
+                        selected = currentRouteKey == AppRouteKey.TWIN_DUEL,
+                        onClick = {
+                            haptics(KanjiHaptic.TICK)
+                            onOpenTwinDuel()
                         },
                     )
                 }

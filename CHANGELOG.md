@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-25
+
+### Added
+- **Arcade Dojo (`Kanji Blitz`, `Radical Forge`, `Twin Duel`)**:
+  - **Kanji Blitz (`迅`)**: 60-second speed recall rounds (`+1.5s` hit / `−2.5s` miss) with combo multipliers, deck & prompt selectors, optional SRS sync, and personal best tracking.
+  - **Radical Forge (`錬`)**: Assemble target kanji from constituent radical tiles with shake feedback, **Reveal 1 Piece** hint lock, stroke reveal, and memory story unlock.
+  - **Twin Duel (`双`)**: Side-by-side drills prioritizing your actual `confusionPairs` plus 24 curated look-alike clusters (`未/末`, `待/持/特/時`, `右/左/石`, etc.) with a post-answer Difference Spotlight card.
+- **Craft Ranks, Daily Forge Quests, Streak Shields & Hanko Seals** (`ForgeGamificationEngine`):
+  - 6 Kanji Memory Stages (`未 Unseen → 種 Seed → 芽 Sprout → 鍛 Forged → 極 Mastered → 聖 Burned`) with automatic stage-promotion tracking.
+  - 10 Japanese Craft Ranks (`見習い · Apprentice` → `書聖 · Kanji Sage`), combo multipliers (`1.0×`–`2.5×` XP), 3 daily quests (+100 XP full-clear bonus), 10 permanent Hanko seal milestone badges, and automatic Streak Shields (`守`, up to 3).
+- **Offline Mnemonic Story & Twin Contrast Engine** (`MnemonicStoryEngine`): Curated offline stories for 140+ core kanji, personal note override, Outlier snippet fallback, dynamic radical-fusion synthesis, phonetic cues, and radical set-difference explanations on missed quizzes.
+- **Synthesized Offline Japanese Sound Engine** (`ForgeSoundEngine`): Pure-Kotlin PCM audio (`AudioTrack`) with combo-pitched Yo pentatonic koto chimes, bamboo stroke snaps, wooden card flips, muted taiko misses, forge ignition chords, hanko stamps, and level-up fanfares. Controlled in Settings → Audio and respects ringer mode.
+- **Tactile Feedback & Living Tanuki UI** (`ForgeJuiceComponents`): Animated double-bordered `HankoSealStamp`, `ComboFlameBadge`, `FloatingXpBadge`, breathing & tap-to-pet `LivingTanukiAvatar`, `MemoryHookCard`, and `SessionVictoryCeremony` (all respecting Reduce Motion).
+
+### Changed
+- **Study Sessions**: Added combos, floating XP & promotion badges, one-handed horizontal swipe-to-rate (`← Again` / `Good →`) on unrevealed flashcards, inline mnemonic note editor, twin-contrast spotlight on missed quizzes, guided writing mini-Hanko stamp (`秀`/`良`/`鍛`), and Victory Ceremony with *"Drill missed kanji"* and *"Play 60s Kanji Blitz"*.
+- **Home, Progress, Navigation & Settings**: Integrated Daily Forge Quests, Arcade Dojo launcher, Craft Rank pill, Streak Shield indicators, Hanko seal trophy grid, *"Duel twins"* action on confused pairs, drawer shortcuts, and sound-effects toggle + chime preview. Preserves all v1.3.3/v1.3.4 graded reading progress and queue/count fixes.
+
 ## [1.3.0] - 2026-12-12
 
 ### Added

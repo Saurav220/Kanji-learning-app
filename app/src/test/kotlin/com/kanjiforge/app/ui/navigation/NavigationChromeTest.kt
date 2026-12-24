@@ -71,5 +71,11 @@ class NavigationChromeTest {
         assertEquals(AppRouteKey.WORD_LIST, drawerSelectionFor(AppRouteKey.WORD_SETS))
         assertEquals(AppRouteKey.WORD_LIST, drawerSelectionFor(AppRouteKey.WORD_QUIZ))
         assertEquals(AppRouteKey.TODAY, drawerSelectionFor(AppRouteKey.AUDIO_COMMUTE))
+        assertEquals(AppRouteKey.TODAY, drawerSelectionFor(AppRouteKey.KANJI_BLITZ))
+        assertEquals(AppRouteKey.TODAY, drawerSelectionFor(AppRouteKey.RADICAL_FORGE))
+        assertEquals(AppRouteKey.TODAY, drawerSelectionFor(AppRouteKey.TWIN_DUEL))
+        assertFalse(resolveChrome(AppRouteKey.KANJI_BLITZ).isTopLevel)
+        assertFalse(resolveChrome(AppRouteKey.RADICAL_FORGE).isTopLevel)
+        assertFalse(resolveChrome(AppRouteKey.TWIN_DUEL).isTopLevel)
     }
 }

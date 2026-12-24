@@ -128,6 +128,8 @@ class BackupManager(
         val includeSettingsInBackup: Boolean = true,
         val useUnderscoreBlank: Boolean = false,
         val ignoreSystemReduceMotion: Boolean = false,
+        val soundEffectsEnabled: Boolean = true,
+        val gamificationJson: String = "",
     )
 
     private val prettyJson = Json {
@@ -222,6 +224,8 @@ class BackupManager(
                 includeSettingsInBackup = snapshot.preferences.includeSettingsInBackup,
                 useUnderscoreBlank = snapshot.preferences.useUnderscoreBlank,
                 ignoreSystemReduceMotion = snapshot.preferences.ignoreSystemReduceMotion,
+                soundEffectsEnabled = snapshot.preferences.soundEffectsEnabled,
+                gamificationJson = snapshot.preferences.gamificationJson,
             ),
             notes = snapshot.notes,
             suspended = snapshot.suspended,
@@ -450,6 +454,8 @@ class BackupManager(
             includeSettingsInBackup = dto.preferences.includeSettingsInBackup,
             useUnderscoreBlank = dto.preferences.useUnderscoreBlank,
             ignoreSystemReduceMotion = dto.preferences.ignoreSystemReduceMotion,
+            soundEffectsEnabled = dto.preferences.soundEffectsEnabled,
+            gamificationJson = dto.preferences.gamificationJson,
         )
         val notes = linkedMapOf<String, String>()
         dto.notes.forEach { (key, text) ->
