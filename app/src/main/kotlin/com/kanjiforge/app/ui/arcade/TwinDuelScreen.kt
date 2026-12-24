@@ -46,7 +46,6 @@ import com.kanjiforge.app.ui.components.ForgeSoundCue
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalCharacterFontFamily
 import com.kanjiforge.app.ui.components.LocalSoundPlayer
-import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.SessionVictoryCeremony
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
@@ -106,12 +105,12 @@ fun TwinDuelScreen(
                             modifier = Modifier.weight(1f),
                         )
                         if (round.isFromUserConfusion) {
-                            MetaPill(
-                                text = "YOUR MIX-UP",
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            Text(
+                                text = "From your mix-ups",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.tertiary,
                             )
-                            Spacer(Modifier.padding(horizontal = 4.dp))
+                            Spacer(Modifier.padding(horizontal = 6.dp))
                         }
                         ComboFlameBadge(combo = current.combo)
                     }
@@ -128,11 +127,6 @@ fun TwinDuelScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "SPOT THE TRUE KANJI",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
                             Spacer(Modifier.weight(1f))
                             TextButton(onClick = viewModel::toggleReadings) {
                                 Text(if (current.showReadings) "Hide reading" else "Show reading")
@@ -149,10 +143,11 @@ fun TwinDuelScreen(
                         if (current.showReadings || answered) {
                             val readings = (target.on + target.kun).take(3).joinToString(" · ")
                             if (readings.isNotBlank()) {
-                                MetaPill(
+                                Text(
                                     text = readings,
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
                                 )
                             }
                         }

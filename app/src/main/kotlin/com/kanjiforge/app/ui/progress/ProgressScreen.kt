@@ -39,6 +39,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -624,12 +625,33 @@ private fun ForgeRankAndBadgesCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                MetaPill(text = "Combo ${bestComboEver}×", modifier = Modifier.weight(1f))
-                MetaPill(text = "Blitz $blitzBestScore", modifier = Modifier.weight(1f))
-                MetaPill(text = "Forge $radicalForgeSolved", modifier = Modifier.weight(1f))
-                MetaPill(text = "Duel $twinDuelWins", modifier = Modifier.weight(1f))
+                listOf(
+                    "Best combo" to "${bestComboEver}×",
+                    "Blitz" to blitzBestScore.toString(),
+                    "Forged" to radicalForgeSolved.toString(),
+                    "Duels" to twinDuelWins.toString(),
+                ).forEach { (label, value) ->
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = value,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -684,19 +706,17 @@ private fun ForgeRankAndBadgesCard(
             }
 
             selectedBadge?.let { badge ->
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                HorizontalDivider(
+                    thickness = 0.6.dp,
+                    color = colors.dockBorder.copy(alpha = 0.55f),
+                )
+                Text(
+                    text = "${badge.sealKanji} ${badge.title} — ${badge.requirement}" +
+                        if (badge.unlocked) " (Unlocked)" else " (Locked)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (badge.unlocked) colors.ratingGood else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "${badge.sealKanji} ${badge.title} — ${badge.requirement}" +
-                            if (badge.unlocked) " ✓" else " (Locked)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (badge.unlocked) colors.ratingGood else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
+                )
             }
         }
     }

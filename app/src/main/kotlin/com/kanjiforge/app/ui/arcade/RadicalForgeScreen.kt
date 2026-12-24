@@ -61,7 +61,6 @@ import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalSoundPlayer
 import com.kanjiforge.app.ui.components.LocalSpeechSpeaker
 import com.kanjiforge.app.ui.components.MemoryHookCard
-import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.SessionVictoryCeremony
 import com.kanjiforge.app.ui.components.StrokePathCanvas
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
@@ -166,12 +165,6 @@ fun RadicalForgeScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "FORGE THIS KANJI FROM $requiredCount RADICALS",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center,
-                        )
-                        Text(
                             text = detail.summary.meaning.ifBlank { detail.translation },
                             fontFamily = FontFamily.Serif,
                             fontSize = 28.sp,
@@ -181,12 +174,19 @@ fun RadicalForgeScreen(
                         )
                         val readingHint = (detail.on + detail.kun).take(2).joinToString(" · ")
                         if (readingHint.isNotBlank()) {
-                            MetaPill(
+                            Text(
                                 text = readingHint,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
                         }
+                        Text(
+                            text = "Combine $requiredCount radicals",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
 
@@ -288,11 +288,6 @@ fun RadicalForgeScreen(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = "TAP PIECES TO BUILD",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

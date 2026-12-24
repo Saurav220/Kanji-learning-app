@@ -42,11 +42,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -192,7 +192,7 @@ fun HankoSealStamp(
 }
 
 /**
- * Tactile combo badge that scales sharply on each combo increment and surfaces the XP multiplier.
+ * Clean inline combo indicator that scales sharply on each combo increment and surfaces the XP multiplier.
  */
 @Composable
 fun ComboFlameBadge(
@@ -223,38 +223,31 @@ fun ComboFlameBadge(
         }
     }
 
-    Surface(
+    Row(
         modifier = modifier.scale(punch.value),
-        shape = CircleShape,
-        color = accent.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Icon(
-                imageVector = KanjiIcons.Outlined.LocalFireDepartment,
-                contentDescription = "Combo",
-                tint = accent,
-                modifier = Modifier.size(14.dp),
-            )
+        Icon(
+            imageVector = KanjiIcons.Outlined.LocalFireDepartment,
+            contentDescription = "Combo",
+            tint = accent,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = "${combo}×",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+        )
+        if (combo >= 5) {
+            val multText = if (multiplier % 1f == 0f) "${multiplier.toInt()}×" else "${multiplier}×"
             Text(
-                text = "${combo}×",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = accent,
+                text = "($multText XP)",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (combo >= 5) {
-                val multText = if (multiplier % 1f == 0f) "${multiplier.toInt()}×" else "${multiplier}×"
-                Text(
-                    text = "· $multText XP",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = accent.copy(alpha = 0.9f),
-                )
-            }
         }
     }
 }
@@ -285,37 +278,30 @@ fun FloatingXpBadge(
             alpha.snapTo(1f)
             riseDp.snapTo(0f)
             launch {
-                riseDp.animateTo(-26f, tween(760, easing = FastOutSlowInEasing))
+                riseDp.animateTo(-22f, tween(720, easing = FastOutSlowInEasing))
             }
-            delay(360L)
-            alpha.animateTo(0f, tween(400))
+            delay(340L)
+            alpha.animateTo(0f, tween(380))
         }
     }
 
     if (alpha.value <= 0.01f) return
 
-    Surface(
+    val text = if (!extraLabel.isNullOrBlank()) "+$xpDelta XP · $extraLabel" else "+$xpDelta XP"
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = colors.ratingGood,
+        maxLines = 1,
         modifier = modifier
             .offset { IntOffset(0, riseDp.value.dp.roundToPx()) }
             .alpha(alpha.value),
-        shape = CircleShape,
-        color = colors.successContainer,
-        border = BorderStroke(0.75.dp, colors.ratingGood.copy(alpha = 0.6f)),
-    ) {
-        val text = if (!extraLabel.isNullOrBlank()) "+$xpDelta XP · $extraLabel" else "+$xpDelta XP"
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = colors.onSuccessContainer,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-            maxLines = 1,
-        )
-    }
+    )
 }
 
 /**
- * Animated Tanuki mascot with gentle breathing motion, mood accent spark, and tap-to-pet bounce.
+ * Animated Tanuki mascot with gentle breathing motion and tap-to-pet bounce.
  */
 @Composable
 fun LivingTanukiAvatar(
@@ -377,61 +363,12 @@ fun LivingTanukiAvatar(
                 .fillMaxSize()
                 .scale(breathingScale * bounce.value),
         )
-        when (mood) {
-            TanukiMood.FIRE -> {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = KanjiIcons.Outlined.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-            }
-            TanukiMood.PROUD -> {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(KanjiForgeTheme.colors.modeQuizAccent)
-                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Star,
-                        contentDescription = null,
-                        tint = Color(0xFF1F1C18),
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-            }
-            TanukiMood.CHEERING -> {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondary)
-                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                )
-            }
-            TanukiMood.CALM, TanukiMood.ENCOURAGING, TanukiMood.SLEEPY -> Unit
-        }
     }
 }
 
 /**
- * Dual-coding memory hook card displaying radical decomposition pills, a vivid story (or personal note),
- * optional phonetic cue, and optional confusable-twin spotlight banner.
+ * Dual-coding memory hook card displaying inline radical breakdown, a vivid story (or personal note),
+ * optional phonetic cue, and optional confusable-twin contrast line.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -461,21 +398,17 @@ fun MemoryHookCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!contrastText.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
-                ) {
-                    Text(
-                        text = contrastText,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                    )
-                }
+                Text(
+                    text = contrastText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                HorizontalDivider(
+                    thickness = 0.6.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                )
             }
 
             Row(
@@ -483,8 +416,9 @@ fun MemoryHookCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (hook.isPersonalNote) "YOUR MEMORY NOTE" else "MEMORY STORY",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = if (hook.isPersonalNote) "Personal note" else "Memory story",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (hook.isPersonalNote) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
@@ -506,41 +440,34 @@ fun MemoryHookCard(
             if (hook.pieces.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     hook.pieces.forEachIndexed { idx, piece ->
                         if (idx > 0) {
                             Text(
                                 text = "+",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.65f)),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
+                            Text(
+                                text = piece.character,
+                                fontFamily = FontFamily.Serif,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (piece.meaning.isNotBlank()) {
                                 Text(
-                                    text = piece.character,
-                                    fontFamily = FontFamily.Serif,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    text = piece.meaning,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (piece.meaning.isNotBlank()) {
-                                    Text(
-                                        text = piece.meaning,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
                             }
                         }
                     }
@@ -556,7 +483,7 @@ fun MemoryHookCard(
             if (!hook.phoneticCue.isNullOrBlank()) {
                 Text(
                     text = hook.phoneticCue,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -660,10 +587,11 @@ fun SessionVictoryCeremony(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (isNewBest) {
-                        MetaPill(
-                            text = "NEW PERSONAL BEST",
-                            containerColor = colors.modeQuizAccent.copy(alpha = 0.2f),
-                            contentColor = colors.modeQuizAccent,
+                        Text(
+                            text = "New personal best",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.modeQuizAccent,
                         )
                     }
                     Text(
@@ -690,40 +618,33 @@ fun SessionVictoryCeremony(
                 }
 
                 // XP & Rank progress bar
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.7f)),
+                Column(
                     modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = rank?.label ?: "Forge XP",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "+${animatedXp.value.roundToInt()} XP",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.ratingGood,
-                            )
-                        }
-                        if (rank != null) {
-                            ForgeProgressBar(
-                                progress = rank.progressForXp(totalXp),
-                                height = 6.dp,
-                            )
-                        }
+                        Text(
+                            text = rank?.englishTitle ?: "Forge XP",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "+${animatedXp.value.roundToInt()} XP",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.ratingGood,
+                        )
+                    }
+                    if (rank != null) {
+                        ForgeProgressBar(
+                            progress = rank.progressForXp(totalXp),
+                            height = 6.dp,
+                        )
                     }
                 }
 
@@ -754,101 +675,63 @@ fun SessionVictoryCeremony(
 
                 // Stage Promotions
                 if (promotions.isNotEmpty()) {
-                    AnimatedVisibility(visible = true, enter = fadeIn() + scaleIn(initialScale = 0.94f)) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "KANJI LEVELED UP",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                promotions.take(8).forEach { promo ->
-                                    MetaPill(
-                                        text = "${promo.character} ${promo.fromStage.sealKanji}→${promo.toStage.sealKanji} ${promo.toStage.label}",
-                                        containerColor = colors.successContainer,
-                                        contentColor = colors.onSuccessContainer,
-                                    )
-                                }
-                            }
-                        }
+                    HorizontalDivider(thickness = 0.6.dp, color = colors.dockBorder.copy(alpha = 0.55f))
+                    val promoText = promotions.take(8).joinToString(" · ") { promo ->
+                        "${promo.character} (${promo.fromStage.label} → ${promo.toStage.label})"
                     }
+                    Text(
+                        text = "Leveled up: $promoText",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.ratingGood,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 // Quests / Badges earned
                 if (newlyCompletedQuests.isNotEmpty() || newlyUnlockedBadges.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    HorizontalDivider(thickness = 0.6.dp, color = colors.dockBorder.copy(alpha = 0.55f))
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
+                        Text(
+                            text = "Unlocked",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        newlyCompletedQuests.forEach { q ->
                             Text(
-                                text = "NEW SEALS & QUESTS",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "${q.title} (+${q.rewardXp} XP)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        newlyUnlockedBadges.forEach { b ->
+                            Text(
+                                text = "${b.sealKanji} ${b.title} — ${b.requirement}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            newlyCompletedQuests.forEach { q ->
-                                Text(
-                                    text = "${q.sealKanji} ${q.title} (+${q.rewardXp} XP)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                            newlyUnlockedBadges.forEach { b ->
-                                Text(
-                                    text = "${b.sealKanji} Badge unlocked: ${b.title}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
                         }
                     }
                 }
 
-                // Missed kanji chips
+                // Missed kanji summary line
                 if (missedKanji.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "REVIEW AGAIN (${missedKanji.size})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            missedKanji.take(10).forEach { k ->
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-                                ) {
-                                    Text(
-                                        text = "${k.character} · ${k.meaning.split(';', ',').firstOrNull().orEmpty()}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
+                    HorizontalDivider(thickness = 0.6.dp, color = colors.dockBorder.copy(alpha = 0.55f))
+                    val missedLine = missedKanji.take(10).joinToString(" · ") { k ->
+                        val gloss = k.meaning.split(';', ',').firstOrNull().orEmpty().trim()
+                        if (gloss.isNotBlank()) "${k.character} $gloss" else k.character
                     }
+                    Text(
+                        text = "Missed (${missedKanji.size}): $missedLine",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 Spacer(Modifier.height(2.dp))

@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,18 +18,22 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,16 +53,13 @@ import com.kanjiforge.app.ui.components.ForgeProgressBar
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LocalCharacterFontFamily
 import com.kanjiforge.app.ui.components.LocalSoundPlayer
-import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.MetricTile
-import com.kanjiforge.app.ui.components.ScreenHeading
 import com.kanjiforge.app.ui.components.SessionVictoryCeremony
 import com.kanjiforge.app.ui.components.ForgeSoundCue
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.icons.KanjiIcons
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KanjiBlitzScreen(
     viewModel: KanjiBlitzViewModel,
@@ -74,10 +73,9 @@ fun KanjiBlitzScreen(
 
     when (val current = state) {
         is KanjiBlitzUiState.Setup -> {
-            val chipColors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            var showDeckPicker by remember { mutableStateOf(false) }
+            var showPromptPicker by remember { mutableStateOf(false) }
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -85,11 +83,19 @@ fun KanjiBlitzScreen(
                     .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ScreenHeading(
-                    eyebrow = "ARCADE DOJO · 60 SECONDS",
-                    title = "Kanji Blitz",
-                    description = "Answer fast to climb your combo multiplier (+1.5s per hit, −2.5s per miss). Build instant reflex recognition.",
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Kanji Blitz",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "60-second speed recall. Hit right for +1.5s and climb your combo multiplier; miss for −2.5s.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -112,57 +118,80 @@ fun KanjiBlitzScreen(
                 }
 
                 ForgeCard {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text("Deck source", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clickable {
+                                    haptics(KanjiHaptic.TAP)
+                                    showDeckPicker = true
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            BlitzDeckSource.entries.forEach { deck ->
-                                FilterChip(
-                                    selected = current.selectedDeck == deck,
-                                    onClick = {
-                                        haptics(KanjiHaptic.TICK)
-                                        viewModel.selectDeck(deck)
-                                    },
-                                    colors = chipColors,
-                                    label = { Text(deck.label) },
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Deck source", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(
+                                    current.selectedDeck.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            Icon(
+                                KanjiIcons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-
-                        Text("Prompt style", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            thickness = 0.75.dp,
+                            color = colors.dockBorder.copy(alpha = 0.55f),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clickable {
+                                    haptics(KanjiHaptic.TAP)
+                                    showPromptPicker = true
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            BlitzPromptKind.entries.forEach { kind ->
-                                FilterChip(
-                                    selected = current.selectedPrompt == kind,
-                                    onClick = {
-                                        haptics(KanjiHaptic.TICK)
-                                        viewModel.selectPrompt(kind)
-                                    },
-                                    colors = chipColors,
-                                    label = { Text(kind.label) },
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Prompt style", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(
+                                    current.selectedPrompt.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            Icon(
+                                KanjiIcons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            thickness = 0.75.dp,
+                            color = colors.dockBorder.copy(alpha = 0.55f),
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { viewModel.toggleUpdateSrs(!current.updateSrs) }
-                                .padding(vertical = 4.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Sync with SRS intervals", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Sync with SRS intervals", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "Off by default so you can play freely without changing due dates.",
+                                    "Off by default so due dates stay unchanged.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -188,6 +217,70 @@ fun KanjiBlitzScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("START 60s BLITZ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
+            }
+
+            if (showDeckPicker) {
+                AlertDialog(
+                    onDismissRequest = { showDeckPicker = false },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    title = { Text("Deck source", fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold) },
+                    text = {
+                        Column {
+                            BlitzDeckSource.entries.forEach { deck ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            haptics(KanjiHaptic.TICK)
+                                            viewModel.selectDeck(deck)
+                                            showDeckPicker = false
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(selected = current.selectedDeck == deck, onClick = null)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(deck.label, style = MaterialTheme.typography.bodyLarge)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showDeckPicker = false }) { Text("Close") }
+                    },
+                )
+            }
+
+            if (showPromptPicker) {
+                AlertDialog(
+                    onDismissRequest = { showPromptPicker = false },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    title = { Text("Prompt style", fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold) },
+                    text = {
+                        Column {
+                            BlitzPromptKind.entries.forEach { kind ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            haptics(KanjiHaptic.TICK)
+                                            viewModel.selectPrompt(kind)
+                                            showPromptPicker = false
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(selected = current.selectedPrompt == kind, onClick = null)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(kind.label, style = MaterialTheme.typography.bodyLarge)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showPromptPicker = false }) { Text("Close") }
+                    },
+                )
             }
         }
 
@@ -232,17 +325,14 @@ fun KanjiBlitzScreen(
                         color = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                     )
                     if (!current.lastDeltaText.isNullOrBlank()) {
-                        MetaPill(
+                        Text(
                             text = current.lastDeltaText,
-                            containerColor = if (current.lastFeedback == BlitzFeedback.CORRECT) {
-                                colors.successContainer
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (current.lastFeedback == BlitzFeedback.CORRECT) {
+                                colors.ratingGood
                             } else {
-                                MaterialTheme.colorScheme.errorContainer
-                            },
-                            contentColor = if (current.lastFeedback == BlitzFeedback.CORRECT) {
-                                colors.onSuccessContainer
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
+                                MaterialTheme.colorScheme.error
                             },
                         )
                     }
@@ -281,8 +371,8 @@ fun KanjiBlitzScreen(
                             xpDelta = current.lastXpDelta,
                         )
                         Text(
-                            text = current.question.promptSubline.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
+                            text = current.question.promptSubline,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(

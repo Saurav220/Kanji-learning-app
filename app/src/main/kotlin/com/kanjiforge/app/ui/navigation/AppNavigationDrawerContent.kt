@@ -317,7 +317,7 @@ fun AppNavigationDrawerContent(
                     )
                     DrawerMenuRow(
                         label = "Kanji Blitz",
-                        badgeText = "迅",
+                        icon = KanjiIcons.Outlined.Bolt,
                         badgeBackground = MaterialTheme.colorScheme.primary,
                         selected = currentRouteKey == AppRouteKey.KANJI_BLITZ,
                         onClick = {
@@ -327,7 +327,7 @@ fun AppNavigationDrawerContent(
                     )
                     DrawerMenuRow(
                         label = "Radical Forge",
-                        badgeText = "錬",
+                        icon = KanjiIcons.Outlined.Extension,
                         badgeBackground = MaterialTheme.colorScheme.tertiary,
                         selected = currentRouteKey == AppRouteKey.RADICAL_FORGE,
                         onClick = {
@@ -337,7 +337,7 @@ fun AppNavigationDrawerContent(
                     )
                     DrawerMenuRow(
                         label = "Twin Duel",
-                        badgeText = "双",
+                        icon = KanjiIcons.Outlined.SwapHoriz,
                         badgeBackground = MaterialTheme.colorScheme.secondary,
                         selected = currentRouteKey == AppRouteKey.TWIN_DUEL,
                         onClick = {

@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -91,11 +92,9 @@ import java.util.Locale
 import com.kanjiforge.app.ui.components.ForgeCard
 import com.kanjiforge.app.ui.components.ForgeProgressBar
 import com.kanjiforge.app.ui.components.ForgeSoundCue
-import com.kanjiforge.app.ui.components.HankoSealStamp
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LivingTanukiAvatar
 import com.kanjiforge.app.ui.components.LocalSoundPlayer
-import com.kanjiforge.app.ui.components.MetaPill
 import com.kanjiforge.app.ui.components.SpeechBubbleTail
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
@@ -579,11 +578,11 @@ private fun StreakMapCard(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (day.isShielded) {
-                                    Text(
-                                        text = "守",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.tertiary,
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.tertiary),
                                     )
                                 } else if (day.hasActivity) {
                                     Box(
@@ -616,27 +615,22 @@ private fun StreakMapCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (streakShields > 0) {
-                        MetaPill(
-                            text = "守 ×$streakShields Shield${if (streakShields == 1) "" else "s"}",
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                    }
-                    Text(
-                        text = GuidedStudyMetrics.formatStreakDaySummary(selectedDay),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (selectedDay.hasActivity || selectedDay.isShielded) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+                val shieldSuffix = if (streakShields > 0) {
+                    " · $streakShields shield${if (streakShields == 1) "" else "s"}"
+                } else {
+                    ""
                 }
+                Text(
+                    text = GuidedStudyMetrics.formatStreakDaySummary(selectedDay) + shieldSuffix,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selectedDay.hasActivity || selectedDay.isShielded) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -734,19 +728,17 @@ private fun GuidedStudyCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    MetaPill(
-                        text = state.forgeRank.label,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    Text(
+                        text = "${state.forgeRank.englishTitle} · ${level.label}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = level.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = "Next: ${level.xpToNextLevel} XP",
+                        text = "${level.xpToNextLevel} XP to next",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1157,10 +1149,11 @@ private fun DailyForgeQuestsCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                MetaPill(
-                    text = if (allDone) "ALL STAMPED · +100 XP" else "$completedCount / ${quests.size}",
-                    containerColor = if (allDone) colors.successContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = if (allDone) colors.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(
+                    text = if (allDone) "Done · +100 XP" else "$completedCount / ${quests.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (allDone) colors.ratingGood else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
@@ -1171,43 +1164,30 @@ private fun DailyForgeQuestsCard(
                         color = colors.dockBorder.copy(alpha = 0.45f),
                     )
                 }
+                val icon = when {
+                    quest.completed -> Icons.Outlined.CheckCircle
+                    quest.kind == DailyQuestKind.CARDS -> KanjiIcons.Outlined.AutoStories
+                    quest.kind == DailyQuestKind.COMBO -> KanjiIcons.Outlined.LocalFireDepartment
+                    else -> KanjiIcons.Outlined.Bolt
+                }
+                val iconTint = if (quest.completed) colors.ratingGood else MaterialTheme.colorScheme.onSurfaceVariant
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
                         .clickable(enabled = !quest.completed) {
                             haptics(KanjiHaptic.TAP)
                             onLaunchQuest(quest.kind)
                         }
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    if (quest.completed) {
-                        HankoSealStamp(
-                            kanji = "済",
-                            color = MaterialTheme.colorScheme.primary,
-                            size = 38.dp,
-                            animateEntrance = false,
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .border(0.75.dp, colors.cardBorder, RoundedCornerShape(9.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = quest.sealKanji,
-                                fontFamily = FontFamily.Serif,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(22.dp),
+                    )
 
                     Column(
                         modifier = Modifier.weight(1f),
@@ -1229,7 +1209,7 @@ private fun DailyForgeQuestsCard(
                             Text(
                                 text = "+${quest.rewardXp} XP",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (quest.completed) colors.ratingGood else MaterialTheme.colorScheme.primary,
                             )
                         }
@@ -1240,7 +1220,7 @@ private fun DailyForgeQuestsCard(
                         ) {
                             ForgeProgressBar(
                                 progress = quest.progress,
-                                height = 5.dp,
+                                height = 4.dp,
                                 color = if (quest.completed) colors.ratingGood else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f),
                             )
@@ -1269,112 +1249,117 @@ private fun ForgeDojoCard(
     val haptics = rememberKanjiHaptics()
     val colors = KanjiForgeTheme.colors
     ForgeCard {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "Arcade Dojo",
                 style = MaterialTheme.typography.titleMedium,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DojoTile(
-                    sealKanji = "迅",
-                    title = "Kanji Blitz",
-                    subtitle = if (blitzBestScore > 0) "Best $blitzBestScore" else "60s speed",
-                    accent = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        haptics(KanjiHaptic.TAP)
-                        onOpenBlitz()
-                    },
-                )
-                DojoTile(
-                    sealKanji = "錬",
-                    title = "Forge",
-                    subtitle = if (radicalForgeSolved > 0) "$radicalForgeSolved built" else "Build kanji",
-                    accent = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        haptics(KanjiHaptic.TAP)
-                        onOpenRadicalForge()
-                    },
-                )
-                DojoTile(
-                    sealKanji = "双",
-                    title = "Twin Duel",
-                    subtitle = if (confusionCount > 0) "$confusionCount mix-ups" else "Look-alikes",
-                    accent = colors.ratingGood,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        haptics(KanjiHaptic.TAP)
-                        onOpenTwinDuel()
-                    },
-                )
-            }
+            DojoListRow(
+                icon = KanjiIcons.Outlined.Bolt,
+                iconTint = MaterialTheme.colorScheme.primary,
+                title = "Kanji Blitz",
+                subtitle = "60-second speed recall",
+                trailing = if (blitzBestScore > 0) "Best $blitzBestScore" else null,
+                onClick = {
+                    haptics(KanjiHaptic.TAP)
+                    onOpenBlitz()
+                },
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                thickness = 0.75.dp,
+                color = colors.dockBorder.copy(alpha = 0.55f),
+            )
+            DojoListRow(
+                icon = KanjiIcons.Outlined.Extension,
+                iconTint = MaterialTheme.colorScheme.tertiary,
+                title = "Radical Forge",
+                subtitle = "Assemble kanji from radicals",
+                trailing = if (radicalForgeSolved > 0) "$radicalForgeSolved built" else null,
+                onClick = {
+                    haptics(KanjiHaptic.TAP)
+                    onOpenRadicalForge()
+                },
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                thickness = 0.75.dp,
+                color = colors.dockBorder.copy(alpha = 0.55f),
+            )
+            DojoListRow(
+                icon = KanjiIcons.Outlined.SwapHoriz,
+                iconTint = MaterialTheme.colorScheme.secondary,
+                title = "Twin Duel",
+                subtitle = "Distinguish look-alike kanji",
+                trailing = if (confusionCount > 0) "$confusionCount mix-ups" else null,
+                onClick = {
+                    haptics(KanjiHaptic.TAP)
+                    onOpenTwinDuel()
+                },
+            )
+            Spacer(Modifier.size(4.dp))
         }
     }
 }
 
 @Composable
-private fun DojoTile(
-    sealKanji: String,
+private fun DojoListRow(
+    icon: ImageVector,
+    iconTint: Color,
     title: String,
     subtitle: String,
-    accent: Color,
-    modifier: Modifier = Modifier,
+    trailing: String?,
     onClick: () -> Unit,
 ) {
-    val colors = KanjiForgeTheme.colors
-    Surface(
-        modifier = modifier
-            .heightIn(min = 96.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.75.dp, colors.cardBorder),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 58.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = sealKanji,
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accent,
-                )
-            }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(22.dp),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        if (!trailing.isNullOrBlank()) {
+            Text(
+                text = trailing,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        Icon(
+            imageVector = KanjiIcons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

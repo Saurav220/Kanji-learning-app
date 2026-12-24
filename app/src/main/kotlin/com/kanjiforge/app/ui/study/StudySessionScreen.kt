@@ -644,7 +644,7 @@ private fun SrsGuidedStudyContent(
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ComboFlameBadge(combo = state.currentCombo)
                 FloatingXpBadge(
@@ -652,40 +652,21 @@ private fun SrsGuidedStudyContent(
                     xpDelta = state.lastXpDelta,
                     extraLabel = state.lastPromotion?.let { "${it.character} → ${it.toStage.label}" },
                 )
-                if (state.cramMode) {
-                    MetaPill(
-                        text = "CRAM",
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                }
                 Spacer(Modifier.weight(1f))
-                if (card.currentStage != com.kanjiforge.app.domain.KanjiMemoryStage.UNSEEN) {
-                    MetaPill(
-                        text = "${card.currentStage.sealKanji} ${card.currentStage.label}",
-                        containerColor = colors.successContainer.copy(alpha = 0.7f),
-                        contentColor = colors.onSuccessContainer,
-                    )
+                val metaParts = buildList {
+                    if (state.cramMode) add("Cram")
+                    if (card.currentStage != com.kanjiforge.app.domain.KanjiMemoryStage.UNSEEN) {
+                        add(card.currentStage.label)
+                    }
+                    add("#${card.summary.sequence ?: (state.index + 1)}")
+                    card.summary.jlpt?.let { add("N$it") }
                 }
                 Text(
-                    text = "#${card.summary.sequence ?: (state.index + 1)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = metaParts.joinToString(" · "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
-                card.summary.jlpt?.let { jlpt ->
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Text(
-                            text = "N$jlpt",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        )
-                    }
-                }
             }
         }
 

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-25
+
+### Changed
+- **Editorial UI Cleanup**: Removed pill-shaped badges, floating avatar dot overlays, kanji-in-circle icons, nested card grids, and `FilterChip` walls across Home, Study, Progress, Drawer, and Arcade Dojo screens to match KanjiForge's Warm Japanese Editorial design system:
+  - `ForgeJuiceComponents`: Stripped pill wrappers from `ComboFlameBadge` and `FloatingXpBadge`, removed the floating status dot on `LivingTanukiAvatar`, and replaced nested contrast boxes and pill rows in `MemoryHookCard` and `SessionVictoryCeremony` with inline typography and hairline dividers.
+  - `TodayScreen`: Replaced the Streak Shield pill and cramped `守` day glyphs with muted footer text and hollow ring indicators, replaced the Craft Rank pill with inline typography, simplified `DailyForgeQuestsCard` with minimal vector icons and progress bars, and replaced the 3-column nested `DojoTile` grid with 3 flat hairline-divided rows inside one card.
+  - `ProgressScreen` & `StudySessionScreen`: Replaced the 4-pill overview cluster with a 4-column tabular stat row, replaced the boxed selected-seal caption with a divider + caption, and collapsed the study metadata pill cluster into a single typographic label.
+  - `AppNavigationDrawerContent`, `KanjiBlitzScreen`, `RadicalForgeScreen`, & `TwinDuelScreen`: Switched Arcade Dojo drawer icons from kanji glyphs to Material vector icons (`Bolt`, `Extension`, `SwapHoriz`), replaced the 11-chip `FilterChip` wall on `KanjiBlitzScreen` with radio picker rows inside a single card, and stripped uppercase eyebrows and `MetaPill` badges across all three Arcade modes.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added
