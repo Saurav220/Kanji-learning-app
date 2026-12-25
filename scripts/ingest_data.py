@@ -231,7 +231,7 @@ def write_json(path: Path, value: object) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sources", type=Path, default=ROOT / "data/sources")
-    parser.add_argument("--output", type=Path, default=ROOT / "src/data/generated")
+    parser.add_argument("--output", type=Path, default=ROOT / "data/generated")
     args = parser.parse_args()
     sources_dir = args.sources.resolve()
     output_dir = args.output.resolve()

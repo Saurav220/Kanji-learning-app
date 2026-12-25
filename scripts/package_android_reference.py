@@ -14,7 +14,7 @@ from typing import Any, Iterable
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_DIR = ROOT / "public/data/reference"
+SOURCE_DIR = ROOT / "data/reference"
 OUTPUT_DIR = ROOT / "app/src/main/assets/reference"
 
 SEQUENCE_COLUMNS = {

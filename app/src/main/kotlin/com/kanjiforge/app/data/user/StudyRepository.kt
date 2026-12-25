@@ -54,7 +54,6 @@ class StudyRepository(
 ) : StudyStore {
     private val dao = database.studyDao()
     private val dailyNewKey = intPreferencesKey("daily_new")
-    private val dailyNewDefaultMigrationKey = booleanPreferencesKey("daily_new_default_100_migrated")
     private val cardDirectionKey = stringPreferencesKey("card_direction")
     private val quizPromptKey = stringPreferencesKey("quiz_prompt")
     private val repeatWrongKey = booleanPreferencesKey("repeat_wrong_answers")
@@ -213,6 +212,8 @@ class StudyRepository(
 
     override suspend fun resetReview(type: ReviewType, id: String) {
         dao.deleteReview(type.name.lowercase(), id)
+        if (type == ReviewType.KANJI) clearPractice(id)
+
         onDataChanged()
     }
 
@@ -397,7 +398,16 @@ class StudyRepository(
         dao.clearNotes()
     }
 
+    private suspend fun clearPractice(id: String? = null) {
+        updatePreferences { prefs ->
+            val profile = com.kanjiforge.app.domain.ForgeProfileCodec.decode(prefs.gamificationJson)
+            val remaining = if (id == null) emptyMap() else profile.practice - id
+            prefs.copy(gamificationJson = com.kanjiforge.app.domain.ForgeProfileCodec.encode(profile.copy(practice = remaining)))
+        }
+    }
+
     override suspend fun resetAllProgress() {
+        clearPractice()
         database.withTransaction {
             dao.clearReviews()
             dao.clearSessions()
@@ -418,7 +428,6 @@ class StudyRepository(
             val updated = transform(readPreferences(settings))
             val resolvedTheme = updated.effectiveThemeMode
             settings[dailyNewKey] = updated.dailyNew.coerceIn(1, 100)
-            settings[dailyNewDefaultMigrationKey] = true
             settings[cardDirectionKey] = updated.cardDirection.name
             settings[quizPromptKey] = updated.quizPrompt.name
             settings[repeatWrongKey] = updated.repeatWrongAnswers
@@ -591,11 +600,7 @@ class StudyRepository(
             runCatching { extendedJson.decodeFromString<ExtendedPreferencesDto>(raw) }.getOrNull()
         } ?: ExtendedPreferencesDto()
         return StudyPreferences(
-            dailyNew = if (values[dailyNewDefaultMigrationKey] == true) {
-                values[dailyNewKey]?.coerceIn(1, 100) ?: 100
-            } else {
-                100
-            },
+            dailyNew = values[dailyNewKey]?.coerceIn(1, 100) ?: StudyPreferences().dailyNew,
             cardDirection = runCatching {
                 CardDirection.valueOf(values[cardDirectionKey] ?: "MEANING")
             }.getOrDefault(CardDirection.MEANING),

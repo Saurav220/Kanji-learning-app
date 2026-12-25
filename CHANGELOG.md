@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-25
+
+### Added
+- Home, the Kanji Wall and character details share learning stages. Tap a recent character to inspect its reviews.
+- Completed arcade rounds contribute to study history and streaks. Daily recall prioritizes missed characters within the existing study limits.
+- Daily recall on Today introduces up to five kanji, checks meanings, then asks for each character from memory. The summary separates first attempts and recoveries. Extra practice preserves scheduled review dates.
+- Optional x86_64 emulator builds with `-PincludeEmulator`.
+
+### Changed
+- Home starts with Study history, Daily recall, Arcade Dojo and Study sets. Wide windows display these in two aligned rows.
+- Set the initial daily allowance to five new characters and keep saved limits.
+- Retired the web companion and its build tools. Moved catalog inputs to `data/reference/`, independent import outputs to `data/generated/` and license copies to `docs/licenses/`.
+
 ## [1.4.1] - 2026-12-25
 
 ### Changed

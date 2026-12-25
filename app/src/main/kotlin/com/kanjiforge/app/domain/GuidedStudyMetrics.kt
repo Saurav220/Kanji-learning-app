@@ -78,7 +78,7 @@ object GuidedStudyMetrics {
         bonusXp: Int = 0,
     ): GuidedLevelSummary {
         val totalXp = (kanjiReviews.sumOf { it.repetitions.coerceAtLeast(1) * 10 } +
-            sessions.sumOf { it.correct.coerceAtLeast(0) * 2 } +
+            sessions.sumOf { it.studyXp } +
             bonusXp.coerceAtLeast(0)).coerceAtLeast(0)
         val completedLevels = totalXp / XP_PER_LEVEL
         val tier = (completedLevels / SUB_LEVELS_PER_TIER) + 1
@@ -281,9 +281,9 @@ object GuidedStudyMetrics {
         val latestDate = activeDates.maxOrNull()
         val lastStudiedLabel = when {
             latestDate == null -> "—"
-            latestDate == today -> "今日"
-            latestDate == today.minusDays(1) -> "昨日"
-            else -> "${ChronoUnit.DAYS.between(latestDate, today).coerceAtLeast(2L)}日前"
+            latestDate == today -> "Today"
+            latestDate == today.minusDays(1) -> "Yesterday"
+            else -> "${ChronoUnit.DAYS.between(latestDate, today).coerceAtLeast(2L)} days ago"
         }
 
         return StreakMapState(
@@ -295,7 +295,7 @@ object GuidedStudyMetrics {
 
     fun formatStreakDaySummary(day: StreakMapDay): String {
         if (day.isShielded) return "Protected by Streak Shield"
-        if (!day.hasActivity) return "No study history"
+        if (!day.hasActivity) return "No sessions this day"
         val parts = mutableListOf<String>()
         if (day.reviewCount > 0) parts += "${day.reviewCount} studied"
         if (day.studyMillis >= 1_000L) parts += formatJapaneseStudyDuration(day.studyMillis)

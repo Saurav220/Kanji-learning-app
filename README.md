@@ -1,153 +1,77 @@
 # KanjiForge
 
-Offline-first Japanese kanji, vocabulary, and writing practice app for **Android** (Kotlin + Jetpack Compose) and **Web** (React + TypeScript).
+An offline Android app for learning Japanese kanji, words and handwriting. The app is written in Kotlin with Jetpack Compose. It stores your progress on the device and requests no internet permission.
 
-[![Android](https://img.shields.io/badge/Android-API%2024%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/nougat)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
-[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
-[![TypeScript](https://img.shields.io/badge/Web-React%20%2B%20TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Release](https://img.shields.io/github/v/release/Saurav220/Kanji-learning-app?label=Release)](https://github.com/Saurav220/Kanji-learning-app/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+## Install
 
-KanjiForge keeps your entire study library and review history locally on your device — no accounts, no tracking, and zero network permissions required on Android.
+Download the latest APK from [GitHub Releases](https://github.com/Saurav220/Kanji-learning-app/releases/latest). Choose **arm64-v8a** for Android phones or **x86_64** for Windows Subsystem for Android on Intel or AMD PCs. Install over your existing copy to keep your progress.
 
----
+## Daily recall
 
-## Download Android APK
+Start a round from **Daily recall** on Home. Each round covers up to five kanji.
 
-Grab the prebuilt ARM64 Android APK from the [Latest Release](https://github.com/Saurav220/Kanji-learning-app/releases/latest):
+1. Meet new characters through a memory story, stroke playback and an example word when available. Personal notes take precedence over generated stories.
+2. Match the kanji to its meaning. Previously studied characters appear without a preview.
+3. Draw the kanji from memory or picture it, reveal the answer, then compare and grade yourself. Miss a drawing and you get one more chance later in the round.
 
-- **Target ABI:** `arm64-v8a` (modern 64-bit Android devices)
-- **Minimum OS:** Android 7.0 (API 24) or newer
-- **Offline Storage:** Leave ~450 MB of free storage for first-launch extraction and verification of the bundled offline SQLite dictionary catalog
-- **Permissions:** Offline-only (no `INTERNET` permission requested)
+One completed pair of checks schedules one review. Getting both right earns **Good**. Tap **Hint** for a reading or a word with the target hidden. A correct answer with help earns **Hard**. A miss on either check earns **Again**. The summary shows first attempts, recoveries and the next review intervals. Replaying misses or choosing free practice leaves review dates unchanged.
 
-Install via ADB or by opening the APK directly on your Android device:
+The default daily allowance is five new kanji. Change it in Settings or use the gear beside the round title. Saved limits take precedence. A recent practice miss gets priority within the due queue or the available new slots. Other due cards are ordered by estimated recall. New characters otherwise follow the JLPT decks from N5 to N1, then the rest of the catalog.
 
-```bash
-adb install -r KanjiForge-v1.0.0-arm64-v8a.apk
-```
+On Home, **Your kanji** groups characters by learning stage. Tap one for its review history or choose **View all** to filter the Kanji Wall. **Learned** means the review interval has reached 21 days and the character has no active difficulty flag. Completed arcade sessions count toward study history without awarding session XP twice.
 
----
+| Today | Meaning check |
+| --- | --- |
+| ![Daily recall on the Android home screen](docs/screenshots/home.png) | ![Choosing the meaning of 日](docs/screenshots/recall.png) |
 
-## Screenshots
+## Explore and practice
 
-| Guided Study Home | Study Sequences |
-| :---: | :---: |
-| ![Guided Study Home](docs/screenshots/home.png) | ![Study Sequences](docs/screenshots/sequences.png) |
-| **JLPT Level Sets** | **Flashcard Session** |
-| ![JLPT Level Sets](docs/screenshots/levels.png) | ![Flashcard Session](docs/screenshots/flashcard.png) |
+- Browse 13 kanji sequences, saved sets, kana, radicals, graded sentences and the offline dictionary.
+- Practice with flashcards, multiple-choice or typed quizzes, guided writing, and the three Arcade Dojo games.
+- Track your streak, quests and memory stages. Customize motion, haptics, sounds and theme. Pronunciation uses an installed Japanese text-to-speech voice.
+- Export or restore a JSON backup in Settings. Keep a copy before uninstalling or clearing app data.
 
----
+## Build
 
-## Features
+Use JDK 17, Android SDK platform 37 and the Gradle wrapper. The minimum Android SDK is 24. The default build targets ARM64.
 
-### Native Android App
-- **Guided Study Home:** Daily new-kanji allowance tracker, due review counter, interval distribution (`<1d`, `1–7d`, `8–30d`, `31–120d`, `121d+`), weekly activity strip, and quick-start shortcuts for kana and beginner kanji.
-- **13 Study Curricula:** Progress through JLPT levels (N5 → N1, standard and revised), Japanese school grades, Jouyou (2020 revision), Kanji Learner's Course order, Heisig, Kanken, KKLC, frequency, and more — organized into focused 10-card sets.
-- **Three Study Modes:**
-  - **Flashcards** with configurable prompts (Meaning → Kanji, Reading → Kanji, Kanji → Meaning) and spaced-review ratings (*Again*, *Hard*, *Good*, *Easy*).
-  - **Multiple-Choice Quizzes** testing meanings and readings with optional missed-card replay.
-  - **Writing Practice Pad** with touch/stylus canvas, stroke-order playback, hint overlay, and self-check grading.
-- **Rich Offline Reference:** Instant local search across 7,071 kanji, 218,764 dictionary words, 16,277 example sentences, 87,950 names, 265 radicals, and 148 kana characters.
-- **Custom Collections & Favorites:** Bookmark characters and words, group them into ordered custom sets, and launch study sessions directly from any collection.
-- **Device Polish:** True-black AMOLED dark theme toggle, haptic feedback, Japanese reading playback via Android's system Text-to-Speech engine, and portable v2 JSON backup export/import.
+The app needs two local assets in `app/src/main/assets/reference/`
 
-### Web Companion App
-- Responsive React + TypeScript PWA with offline Service Worker caching (`localStorage` persistence).
-- Kanji & dictionary search with JLPT, grade, stroke count, radical, saved, and due filters.
-- Interactive SVG stroke-order playback, pointer/touch drawing canvas, flashcards, multiple-choice quizzes, and v2 JSON backup compatibility with the Android app.
+- `catalog.sqlite.gzbin`
+- `manifest.json`
 
----
+These catalog assets are ignored by Git. If you already have them, skip the data packaging step. Otherwise, place your authorized reference export in `data/reference/` and run the following command with Python 3.10 or newer.
 
-## Tech Stack
+~~~powershell
+python scripts/package_android_reference.py
+~~~
 
-| Layer | Android App | Web App |
-| --- | --- | --- |
-| **Language** | Kotlin 2.2 | TypeScript 5 |
-| **UI** | Jetpack Compose + Material 3 | React 19 + CSS |
-| **Persistence** | Room + DataStore Preferences + SQLite FTS | Browser `localStorage` + Service Worker |
-| **Serialization** | `kotlinx.serialization` | Native JSON + `CompressionStream` / `DecompressionStream` |
-| **Build** | Gradle 9 + AGP 9.2 (KSP) | Vite |
+The packager expects manifest.json and the compressed catalog, words, names, sentences, Outlier and link tables. See [data provenance](docs/data_sources.md) for details. The independent open-data importer produces different files. A fresh checkout without the catalog can run the unit tests but cannot open the full study library.
 
----
+~~~powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+~~~
 
-## Project Structure
+Allow about 450 MB of additional storage for first-launch verification and extraction. To also build for an x86_64 emulator, use the optional Gradle property below.
 
-```text
-.
-├── app/                          # Native Android app (Kotlin + Jetpack Compose)
-│   └── src/
-│       ├── main/kotlin/com/kanjiforge/app/
-│       │   ├── data/             # Room user DB, JSON backup, SQLite catalog bootstrap
-│       │   ├── domain/           # Review scheduler, Japanese text helpers, catalog models
-│       │   └── ui/               # Compose screens, navigation, drawing pad, theme
-│       └── test/                 # JUnit & coroutine unit tests
-├── src/                          # Web companion app (React + TypeScript)
-│   ├── core/                     # Local study state, SRS intervals, search helpers
-│   ├── data/                     # Compressed reference data loader & types
-│   └── ui/                       # Web UI components & styling
-├── public/                       # PWA manifest, Service Worker, bundled license HTML
-├── scripts/                      # Deterministic open-data ingestion & packaging scripts
-├── data/sources/                 # Pinned upstream dataset metadata & SHA-256 manifests
-├── docs/                         # Data provenance docs & repository screenshots
-├── THIRD_PARTY_NOTICES.md        # Upstream dictionary & stroke data attributions
-└── LICENSE                       # MIT License
-```
+~~~powershell
+.\gradlew.bat -PincludeEmulator :app:assembleDebug
+adb -e install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
+~~~
 
----
+## Source layout
 
-## Building from Source
+| Path | Contents |
+| --- | --- |
+| app/src/main/kotlin/com/kanjiforge/app/domain | FSRS scheduler, recall planning, study models, mnemonic stories and quests |
+| app/src/main/kotlin/com/kanjiforge/app/ui | Compose screens, navigation and drawing controls |
+| app/src/main/kotlin/com/kanjiforge/app/data | Room, DataStore, backup and SQLite catalog loading |
+| app/src/test/kotlin | Kotlin tests and in-memory adapters |
+| scripts | Optional offline data preparation utilities |
+| data/sources | Public dataset metadata and checksums |
+| docs/licenses | Local copies of upstream terms and documentation |
 
-### Prerequisites
-- **Android:** Temurin JDK 17, Android SDK (`compileSdk 37` / `minSdk 24`), and a locally packaged `app/src/main/assets/reference/catalog.sqlite.gzbin` + `manifest.json` (generated via `scripts/package_android_reference.py`).
-- **Web:** Node.js 24+ (or 20+ with Vite) and Python 3.10+ for data ingestion.
+## Licensing
 
-### Android Build & Tests
-
-```powershell
-# Run unit tests
-./gradlew.bat :app:testDebugUnitTest
-
-# Build debug ARM64 APK
-./gradlew.bat :app:assembleDebug
-```
-
-The generated APK is written to `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`.
-
-### Web App
-
-```powershell
-npm install
-npm run dev
-```
-
-To build the production web bundle:
-
-```powershell
-npm run build
-```
-
-### Reproducing Open Language Data
-
-Source archives and checksums are pinned in [`data/sources/metadata.json`](data/sources/metadata.json). See [`docs/data_sources.md`](docs/data_sources.md) for the exact retrieval and deterministic build steps:
-
-```powershell
-python scripts/ingest_data.py
-```
-
----
-
-## Third-Party Data & Attribution
-
-KanjiForge bundles and processes open Japanese linguistic datasets:
-- **KANJIDIC2 & JMdict New Generation** — Electronic Dictionary Research and Development Group (EDRDG), licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with EDRDG attribution terms.
-- **KanjiVG** — © Ulrich Apel, licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
-
-Full attribution details, checksums, and bundled license documents are available in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`docs/data_sources.md`](docs/data_sources.md).
-
----
-
-## License
-
-Source code in this repository is licensed under the [MIT License](LICENSE). Third-party dictionary and stroke datasets remain subject to their respective licenses.
+The [MIT license](LICENSE) covers the source code. See [third-party notices](THIRD_PARTY_NOTICES.md) and [catalog provenance](docs/data_sources.md) before distributing data or a build containing local assets.

@@ -4,6 +4,10 @@ An offline Japanese kanji study app with flashcards, multiple-choice quizzes, wr
 
 ## Language
 
+**Daily recall** combines introductions, meaning checks and drawing from memory in a round of up to five kanji. A hint shows a reading or a word with the character hidden. Each completed character earns one scheduled review at most.
+
+**Free practice** revisits studied kanji without changing their review dates. The session still counts toward activity and quests.
+
 **Multiple-Choice Quiz**:
 A study session where each kanji is tested against four candidate answers.
 _Avoid_: Quick quiz

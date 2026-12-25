@@ -1,5 +1,7 @@
 package com.kanjiforge.app.ui.arcade
 
+import com.kanjiforge.app.domain.SessionActivity
+import com.kanjiforge.app.domain.ArcadeSession
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.data.reference.ReferenceCatalog
@@ -90,6 +92,7 @@ class RadicalForgeController(
     val state: StateFlow<RadicalForgeUiState> = _state.asStateFlow()
 
     private var puzzles: List<RadicalForgePuzzle> = emptyList()
+    private val session = ArcadeSession(SessionActivity.FORGE)
     private var currentIndex = 0
     private var combo = 0
     private var maxCombo = 0
@@ -183,6 +186,7 @@ class RadicalForgeController(
                 }
 
                 puzzles = built
+                session.start(clock.millis())
                 _state.value = RadicalForgeUiState.Playing(
                     index = 0,
                     total = puzzles.size,
@@ -226,13 +230,15 @@ class RadicalForgeController(
             combo += 1
             if (combo > maxCombo) maxCombo = combo
             forgedCount += 1
-            if (cur.mistakesOnCard == 0) perfectCount += 1
+            val clean = cur.mistakesOnCard == 0 && cur.lockedHintCodes.isEmpty()
+            session.answer(cur.puzzle.detail.summary.character, clean, clock.millis())
+            if (clean) perfectCount += 1
             val xp = ForgeGamificationEngine.xpForAction(20, combo)
             sessionXp += xp
             xpEventSeq += 1
             if (syncSrs) {
                 val now = clock.millis()
-                val rating = if (cur.mistakesOnCard == 0) Rating.GOOD else Rating.HARD
+                val rating = if (clean) Rating.GOOD else Rating.HARD
                 scope.launch {
                     runCatching { store.recordReview(ReviewType.KANJI, cur.puzzle.detail.summary.character, rating, now) }
                 }
@@ -287,6 +293,7 @@ class RadicalForgeController(
         val requiredSet = cur.puzzle.requiredRadicals.map { it.code }.toSet()
         if (nextSelected.size == requiredSet.size && nextSelected.toSet() == requiredSet) {
             forgedCount += 1
+            session.answer(cur.puzzle.detail.summary.character, false, clock.millis())
             val xp = 10
             sessionXp += xp
             xpEventSeq += 1
@@ -339,8 +346,10 @@ class RadicalForgeController(
     }
 
     private fun finishRound() {
+        val now = clock.millis()
+        val record = session.finish(now, puzzles.size, perfectCount) ?: return
         scope.launch {
-            val now = clock.millis()
+            if (record.total > 0) store.finishSession(record)
             val today = Instant.ofEpochMilli(now).atZone(clock.zone).toLocalDate()
             val prefs = store.preferences.first()
             val reviews = store.reviews.first().filter { it.type == ReviewType.KANJI }
@@ -349,7 +358,7 @@ class RadicalForgeController(
             val matureCount = reviews.count { it.intervalDays >= 21.0 }
 
             val update = ForgeGamificationEngine.recordActivity(
-                currentProfile = oldProfile,
+                currentProfile = session.withResults(oldProfile),
                 today = today,
                 reviewedDelta = forgedCount,
                 maxComboHit = maxCombo,

@@ -57,7 +57,7 @@ data class SessionRecord(
 )
 
 data class StudyPreferences(
-    val dailyNew: Int = 100,
+    val dailyNew: Int = RecallPlan.MAX_SIZE,
     val cardDirection: CardDirection = CardDirection.MEANING,
     val quizPrompt: QuizPrompt = QuizPrompt.MEANING,
     val repeatWrongAnswers: Boolean = false,

@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.kanjiforge.app.domain.studyLabel
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Settings
@@ -74,7 +77,7 @@ import com.kanjiforge.app.domain.DailyForgeQuest
 import com.kanjiforge.app.domain.DailyQuestKind
 import com.kanjiforge.app.domain.GradedReadingLevelProgress
 import com.kanjiforge.app.domain.GuidedStudyMetrics
-import com.kanjiforge.app.domain.IntervalBucket
+import com.kanjiforge.app.domain.KanjiMasteryTier
 import com.kanjiforge.app.domain.RecentActivityEntry
 import com.kanjiforge.app.domain.RecentActivityKind
 import com.kanjiforge.app.domain.SessionMode
@@ -95,7 +98,6 @@ import com.kanjiforge.app.ui.components.ForgeSoundCue
 import com.kanjiforge.app.ui.components.KanjiHaptic
 import com.kanjiforge.app.ui.components.LivingTanukiAvatar
 import com.kanjiforge.app.ui.components.LocalSoundPlayer
-import com.kanjiforge.app.ui.components.SpeechBubbleTail
 import com.kanjiforge.app.ui.components.rememberKanjiHaptics
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import kotlinx.coroutines.flow.SharingStarted
@@ -104,9 +106,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.kanjiforge.app.ui.icons.KanjiIcons
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 
 class TodayViewModel(private val studyCatalog: StudyCatalog) : ViewModel() {
     val uiState: StateFlow<TodayDashboardState> = studyCatalog.observeTodayDashboard()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TodayDashboardState.Loading)
 
     init {
@@ -131,12 +136,14 @@ class TodayViewModel(private val studyCatalog: StudyCatalog) : ViewModel() {
 @Composable
 fun TodayScreen(
     viewModel: TodayViewModel,
+    onRecall: () -> Unit,
     onStart: (SessionMode, Boolean) -> Unit,
     onKana: () -> Unit,
     onBeginnerKanji: () -> Unit,
     onProgress: () -> Unit,
     onReviewDueWords: () -> Unit = {},
     onSentenceReader: (Int) -> Unit = {},
+    onCharacter: (Int) -> Unit,
     onKanjiWall: () -> Unit = {},
     onSettings: () -> Unit = {},
     onOpenRecentActivity: (RecentActivityEntry) -> Unit = {},
@@ -155,12 +162,14 @@ fun TodayScreen(
         is TodayDashboardState.Ready -> {
             TodayReadyContent(
                 state = current,
+                onRecall = onRecall,
                 onStart = onStart,
                 onKana = onKana,
                 onBeginnerKanji = onBeginnerKanji,
                 onProgress = onProgress,
                 onReviewDueWords = onReviewDueWords,
                 onSentenceReader = onSentenceReader,
+                onCharacter = onCharacter,
                 onKanjiWall = onKanjiWall,
                 onSettings = onSettings,
                 onOpenRecentActivity = onOpenRecentActivity,
@@ -177,12 +186,14 @@ fun TodayScreen(
 @Composable
 private fun TodayReadyContent(
     state: TodayDashboardState.Ready,
+    onRecall: () -> Unit,
     onStart: (SessionMode, Boolean) -> Unit,
     onKana: () -> Unit,
     onBeginnerKanji: () -> Unit,
     onProgress: () -> Unit,
     onReviewDueWords: () -> Unit,
     onSentenceReader: (Int) -> Unit,
+    onCharacter: (Int) -> Unit,
     onKanjiWall: () -> Unit,
     onSettings: () -> Unit,
     onOpenRecentActivity: (RecentActivityEntry) -> Unit,
@@ -206,32 +217,20 @@ private fun TodayReadyContent(
     val selectedGradedLevel = gradedLevels.firstOrNull { it.levelNumber == selectedLevelNumber }
         ?: gradedLevels.first()
 
-    val cardModifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
+    val cardModifier = Modifier.fillMaxWidth()
 
-    LazyColumn(
+    // Size lanes from the actual window constraints so dragging a WSA edge reflows Home.
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(370.dp),
         modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (state.vacationMode) {
-            item(key = "vacation-banner", contentType = "vacation-banner") {
+            item(key = "vacation-banner", contentType = "vacation-banner", span = { GridItemSpan(maxLineSpan) }) {
                 Box(cardModifier) {
                     VacationModeBanner(onResume = onResumeVacation)
-                }
-            }
-        }
-        if (showIntroCard) {
-            item(key = "intro-card", contentType = "intro-card") {
-                Box(cardModifier) {
-                    NewToJapaneseCard(
-                        onKana = onKana,
-                        onBeginnerKanji = onBeginnerKanji,
-                        onDismiss = {
-                            showIntroCard = false
-                            uiPrefs.edit().putBoolean("intro_card_dismissed", true).apply()
-                        },
-                    )
                 }
             }
         }
@@ -246,29 +245,14 @@ private fun TodayReadyContent(
         item(key = "guided-study-card", contentType = "guided-study-card") {
             Box(cardModifier) {
                 GuidedStudyCard(
+                    onRecall = onRecall,
+                    onProgress = onProgress,
                     state = state,
                     onOpenInfo = { showGuidedInfoDialog = true },
-                    onOpenMastery = onKanjiWall,
                     onOpenQuickSettings = { showQuickSettingsDialog = true },
                     onStartMain = { onStart(SessionMode.CARDS, state.dueKanji > 0) },
                     onQuickQuiz = { onStart(SessionMode.QUIZ, false) },
                 )
-            }
-        }
-        if (state.dailyQuests.isNotEmpty()) {
-            item(key = "daily-quests-card", contentType = "daily-quests-card") {
-                Box(cardModifier) {
-                    DailyForgeQuestsCard(
-                        quests = state.dailyQuests,
-                        onLaunchQuest = { kind ->
-                            when (kind) {
-                                DailyQuestKind.CARDS -> onStart(SessionMode.CARDS, state.dueKanji > 0)
-                                DailyQuestKind.COMBO -> onOpenBlitz()
-                                DailyQuestKind.CRAFT -> onOpenRadicalForge()
-                            }
-                        },
-                    )
-                }
             }
         }
         item(key = "forge-dojo-card", contentType = "forge-dojo-card") {
@@ -283,15 +267,6 @@ private fun TodayReadyContent(
                 )
             }
         }
-        item(key = "graded-reading-card", contentType = "graded-reading-card") {
-            Box(cardModifier) {
-                GradedReadingSetsCard(
-                    selected = selectedGradedLevel,
-                    onSelectLevel = { showGradedLevelDialog = true },
-                    onStudy = { onSentenceReader(selectedGradedLevel.jlptLevel) },
-                )
-            }
-        }
         if (state.recentActivities.isNotEmpty()) {
             item(key = "recent-activity-card", contentType = "recent-activity-card") {
                 Box(cardModifier) {
@@ -300,6 +275,53 @@ private fun TodayReadyContent(
                         onOpen = onOpenRecentActivity,
                     )
                 }
+            }
+        }
+        item(key = "kanji-progress") {
+            KanjiProgressCard(state.trackedKanji, onCharacter, onKanjiWall)
+        }
+        if (state.dailyQuests.isNotEmpty()) {
+            item(key = "daily-quests-card", contentType = "daily-quests-card") {
+                Box(cardModifier) {
+                    DailyForgeQuestsCard(
+                        quests = state.dailyQuests,
+                        recallLabel = when {
+                            state.recallPlan.size == 0 -> "Kanji Blitz"
+                            state.recallPlan.practiceOnly -> "Free practice"
+                            else -> "Daily recall"
+                        },
+                        onLaunchQuest = { kind ->
+                            when (kind) {
+                                DailyQuestKind.CARDS -> if (state.recallPlan.size > 0) onRecall() else onOpenBlitz()
+                                DailyQuestKind.COMBO -> onOpenBlitz()
+                                DailyQuestKind.CRAFT -> onOpenRadicalForge()
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        if (showIntroCard && state.showBeginnerPrompt) {
+            item(key = "intro-card", contentType = "intro-card") {
+                Box(cardModifier) {
+                    NewToJapaneseCard(
+                        onKana = onKana,
+                        onBeginnerKanji = onBeginnerKanji,
+                        onDismiss = {
+                            showIntroCard = false
+                            uiPrefs.edit().putBoolean("intro_card_dismissed", true).apply()
+                        },
+                    )
+                }
+            }
+        }
+        item(key = "graded-reading-card", contentType = "graded-reading-card") {
+            Box(cardModifier) {
+                GradedReadingSetsCard(
+                    selected = selectedGradedLevel,
+                    onSelectLevel = { showGradedLevelDialog = true },
+                    onStudy = { onSentenceReader(selectedGradedLevel.jlptLevel) },
+                )
             }
         }
         if (state.dueWords > 0) {
@@ -427,23 +449,11 @@ private fun NewToJapaneseCard(
                     )
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Japanese has three writing systems: hiragana, katakana, and kanji. Hiragana and katakana (together referred to as kana) are similar alphabets containing about 70 phonetic symbols each. Learn these first before learning kanji.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "There are around 2000 commonly used kanji that most Japanese people know. Kanji can be read many ways, but the readings fall into two types: kun-yomi (native Japanese readings) and on-yomi (borrowed Chinese readings).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "Select either kana or kanji to begin.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = "Start with hiragana and katakana to read the sounds in each example, or explore the N5 kanji.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -456,7 +466,7 @@ private fun NewToJapaneseCard(
                     },
                 ) {
                     Text(
-                        text = "KANA CHARTS",
+                        text = "Kana charts",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -469,7 +479,7 @@ private fun NewToJapaneseCard(
                     },
                 ) {
                     Text(
-                        text = "BEGINNER KANJI",
+                        text = "Beginner kanji",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -500,6 +510,7 @@ private fun StreakMapCard(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            Text("Study history · 4 weeks", style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -510,7 +521,7 @@ private fun StreakMapCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "${streakMap.currentStreakDays}日",
+                        text = if (streakMap.currentStreakDays == 1) "1 day" else "${streakMap.currentStreakDays} days",
                         fontFamily = FontFamily.Serif,
                         fontSize = 28.sp,
                         fontWeight = FontWeight.Medium,
@@ -637,22 +648,69 @@ private fun StreakMapCard(
 }
 
 @Composable
+private fun KanjiProgressCard(
+    tracked: Map<String, KanjiMasteryTier>,
+    onCharacter: (Int) -> Unit,
+    onWall: () -> Unit,
+) {
+    val groups = remember(tracked) { tracked.entries.groupBy { it.value } }
+    ForgeCard {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Your kanji", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = onWall) { Text("View all") }
+            }
+            Text(if (tracked.isEmpty()) "Finish a round to see your first kanji here."
+                else "Tap a recent kanji to see its history.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for (tier in listOf(KanjiMasteryTier.TROUBLE, KanjiMasteryTier.LEARNING,
+                KanjiMasteryTier.YOUNG, KanjiMasteryTier.MATURE)) {
+                val entries = groups[tier].orEmpty()
+                val tint = when (tier) {
+                    KanjiMasteryTier.MATURE -> KanjiForgeTheme.colors.ratingGood
+                    KanjiMasteryTier.TROUBLE -> MaterialTheme.colorScheme.error
+                    KanjiMasteryTier.YOUNG -> com.kanjiforge.app.ui.progress.buildingColor()
+                    else -> KanjiForgeTheme.colors.modeQuizAccent
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val slots = ((maxWidth.value - 130f) / 48f).toInt().coerceIn(1, 8)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${tier.studyLabel} · ${entries.size}", Modifier.weight(1f), color = tint,
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        entries.take(slots).forEach { entry ->
+                            Box(Modifier.size(48.dp).clickable { onCharacter(entry.key.codePointAt(0)) },
+                                contentAlignment = Alignment.Center) {
+                                Text(entry.key, fontSize = 24.sp, lineHeight = 32.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+            Text("Learned means your review interval reached 21 days and the kanji isn’t flagged for practice.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 private fun GuidedStudyCard(
+    onRecall: () -> Unit,
+    onProgress: () -> Unit,
     state: TodayDashboardState.Ready,
     onOpenInfo: () -> Unit,
-    onOpenMastery: () -> Unit,
+
     onOpenQuickSettings: () -> Unit,
     onStartMain: () -> Unit,
     onQuickQuiz: () -> Unit,
 ) {
     val haptics = rememberKanjiHaptics()
     val sound = LocalSoundPlayer.current
-    val colors = KanjiForgeTheme.colors
-    val bubbleColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val plan = state.recallPlan
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val level = state.guidedLevel
-    val buckets = state.masteryBuckets.ifEmpty {
-        GuidedStudyMetrics.computeMasteryBuckets(emptyList())
-    }
     var petTapCount by remember { mutableIntStateOf(0) }
     val questsRemaining = state.dailyQuests.count { !it.completed }
     val hourOfDay = remember { LocalTime.now().hour }
@@ -679,48 +737,75 @@ private fun GuidedStudyCard(
     ForgeCard {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Living Mascot + speech bubble
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 LivingTanukiAvatar(
                     mood = tanukiMood,
-                    size = 76.dp,
+                    size = 58.dp,
                     onPet = {
                         petTapCount += 1
                         sound.play(ForgeSoundCue.CARD_FLIP)
                         haptics(KanjiHaptic.TICK)
                     },
                 )
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable {
-                            haptics(KanjiHaptic.TAP)
-                            onOpenInfo()
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        when {
+                            plan.size == 0 -> "Guided study"
+                            plan.practiceOnly -> "Free practice"
+                            else -> "Daily recall"
                         },
-                    verticalAlignment = Alignment.CenterVertically,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        when {
+                            petTapCount > 0 || plan.size == 0 -> bubbleText
+                            plan.practiceOnly -> state.nextReviewLabel ?: "Review dates stay the same"
+                            plan.dueCount == 0 -> "${plan.size} new kanji"
+                            plan.newCharacters.isEmpty() -> "${state.dueKanji} due · ${plan.size} in this round"
+                            else -> "${plan.dueCount} due · ${plan.newCharacters.size} new"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onOpenQuickSettings) {
+                    Icon(Icons.Outlined.Settings, contentDescription = "Guided study quick settings")
+                }
+            }
+            if (plan.size > 0) {
+                Text(if (plan.practiceOnly) "Practice without changing review dates."
+                    else "Choose each meaning, then write the kanji from memory.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Button(
+                    onClick = { haptics(KanjiHaptic.TAP); onRecall() },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 ) {
-                    SpeechBubbleTail(color = bubbleColor)
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        color = bubbleColor,
-                        border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.65f)),
-                    ) {
-                        Text(
-                            text = bubbleText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        )
+                    Text(if (plan.practiceOnly) "Practice ${plan.size} kanji" else "Start recall · ${plan.size} kanji",
+                        style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            if (state.dueKanji > 0 || state.remainingNew > 0) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = onStartMain, modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(8.dp)) {
+                        Text("Flashcards", color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    OutlinedButton(onClick = onQuickQuiz, modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(8.dp)) {
+                        Text("Quick quiz", color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
-
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             // Rank, Level & XP progress bar
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -746,113 +831,22 @@ private fun GuidedStudyCard(
                 ForgeProgressBar(progress = level.levelProgress, height = 6.dp)
             }
 
-            // 5 Mastery buckets
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                buckets.forEachIndexed { index, bucket ->
-                    val tint = colors.intervalBuckets.getOrElse(index) { MaterialTheme.colorScheme.primary }
-                    MasteryBucketTile(
-                        bucket = bucket,
-                        tint = tint,
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenMastery,
-                    )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.weight(1f)) {
+                    Text(if (expanded) "Hide details" else "Study details", textAlign = TextAlign.Center)
+                }
+                TextButton(onClick = onProgress, modifier = Modifier.weight(1f)) {
+                    Text("My progress", textAlign = TextAlign.Center)
                 }
             }
-
-            // 7-day Japanese weekday schedule
-            if (state.upcomingSchedule.isNotEmpty()) {
-                UpcomingScheduleRow(schedule = state.upcomingSchedule)
-            }
-
-            // Bottom action row: Quick Settings + Primary Start Button + Bolt Quick Quiz
-            val mainEnabled = state.dueKanji > 0 || state.remainingNew > 0
-            val mainLabel = when {
-                state.dueKanji > 0 -> "REVIEW KANJI (${state.nextSessionSize})"
-                state.remainingNew > 0 -> "START NEW KANJI (${state.nextSessionSize})"
-                else -> "TODAY'S STUDY COMPLETE"
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SquareIconAction(
-                    icon = Icons.Outlined.Settings,
-                    contentDescription = "Guided study quick settings",
-                    onClick = onOpenQuickSettings,
-                )
-                Button(
-                    onClick = {
-                        haptics(KanjiHaptic.TAP)
-                        onStartMain()
-                    },
-                    enabled = mainEnabled,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) {
-                    Text(
-                        text = mainLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            if (expanded) {
+                // 7-day Japanese weekday schedule
+                if (state.upcomingSchedule.isNotEmpty()) {
+                    UpcomingScheduleRow(schedule = state.upcomingSchedule)
                 }
-                SquareIconAction(
-                    icon = KanjiIcons.Outlined.Bolt,
-                    contentDescription = "Quick quiz session",
-                    onClick = onQuickQuiz,
-                )
-            }
-        }
-    }
-}
 
-@Composable
-private fun MasteryBucketTile(
-    bucket: IntervalBucket,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val haptics = rememberKanjiHaptics()
-    val colors = KanjiForgeTheme.colors
-    Surface(
-        modifier = modifier.clickable(role = Role.Button) {
-            haptics(KanjiHaptic.TAP)
-            onClick()
-        },
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.9.dp, colors.cardBorder),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                text = bucket.count.toString(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = tint,
-                maxLines = 1,
-            )
-            Text(
-                text = bucket.label,
-                fontSize = 9.5.sp,
-                lineHeight = 12.sp,
-                fontStyle = FontStyle.Italic,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                textAlign = TextAlign.Center,
-            )
+                TextButton(onClick = onOpenInfo) { Text("How guided study works") }
+            }
         }
     }
 }
@@ -910,38 +904,6 @@ private fun UpcomingScheduleRow(schedule: List<UpcomingDaySlot>) {
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SquareIconAction(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-) {
-    val haptics = rememberKanjiHaptics()
-    val colors = KanjiForgeTheme.colors
-    Surface(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .semantics { this.contentDescription = contentDescription }
-            .clickable(role = Role.Button) {
-                haptics(KanjiHaptic.TAP)
-                onClick()
-            },
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.85f)),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp),
-            )
         }
     }
 }
@@ -1035,6 +997,8 @@ private fun RecentActivityCard(
 
     ForgeCard {
         Column(modifier = Modifier.fillMaxWidth()) {
+            Text("Study sets", Modifier.padding(start = 16.dp, top = 16.dp),
+                style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
             entries.forEachIndexed { index, entry ->
                 if (index > 0) {
                     HorizontalDivider(
@@ -1106,15 +1070,9 @@ private fun RecentActivityCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = entry.itemCount.toString(),
+                            text = "${entry.itemCount} items",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -1126,6 +1084,7 @@ private fun RecentActivityCard(
 @Composable
 private fun DailyForgeQuestsCard(
     quests: List<DailyForgeQuest>,
+    recallLabel: String,
     onLaunchQuest: (DailyQuestKind) -> Unit,
 ) {
     val haptics = rememberKanjiHaptics()
@@ -1150,7 +1109,7 @@ private fun DailyForgeQuestsCard(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = if (allDone) "Done · +100 XP" else "$completedCount / ${quests.size}",
+                    text = if (allDone) "Complete · +100 bonus XP" else "$completedCount / ${quests.size}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = if (allDone) colors.ratingGood else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1212,6 +1171,15 @@ private fun DailyForgeQuestsCard(
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (quest.completed) colors.ratingGood else MaterialTheme.colorScheme.primary,
                             )
+                        }
+                        if (!quest.completed) {
+                            val destination = when (quest.kind) {
+                                DailyQuestKind.CARDS -> recallLabel
+                                DailyQuestKind.COMBO -> "Kanji Blitz"
+                                DailyQuestKind.CRAFT -> "Radical Forge"
+                            }
+                            Text("Open $destination", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1433,7 +1401,7 @@ private fun GuidedStudyInfoDialog(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    "Tap any of the 5 mastery boxes to inspect your full Kanji Wall, or tap the bolt button for an instant quiz.",
+                    "Open Your kanji to check your progress. Choose View all to filter the Kanji Wall by learning stage.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

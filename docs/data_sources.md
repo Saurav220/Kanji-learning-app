@@ -1,6 +1,14 @@
 # Data sources and provenance
 
-The production UI uses independently licensed public data, not the four opaque `.db.zip` payloads from Kanji Study 7.8.3. Source snapshots and all generated hashes are recorded in [`src/data/generated/manifest.json`](../src/data/generated/manifest.json). Original archives and retrieval metadata are in [`data/sources`](../data/sources/README.md).
+## Android reference catalog
+
+The Kotlin app reads `app/src/main/assets/reference/manifest.json` and `catalog.sqlite.gzbin`. The manifest identifies the actual source of each local build. This working copy uses a local Kanji Study 7.8.3 export containing 7,071 kanji, 218,764 words, 16,277 sentences and 87,950 names, plus kana, radicals and readable Outlier records. Its manifest documents excluded encoded fields. The local export and packaged database are outside version control. Redistribution rights for this snapshot have not been established.
+
+Run `python scripts/package_android_reference.py` with an authorized export in `data/reference/`. The required files are `manifest.json` and the following tables, each with the suffix `.json.gzbin` — `catalog`, `words`, `sentences`, `names`, `outlier`, `kanji-word-links`, `kanji-sentence-links` and `kanji-name-links`. Pass `--source` to use another input directory or `--output build/verifyCatalog` for an isolated rebuild. The script checks SQLite integrity and records the compressed and uncompressed checksums.
+
+## Independent open-data import
+
+The following sections describe a separate reproducible dataset. The importer writes JSON and a manifest to `data/generated/`. The Android packager requires the additional tables and schema described above. Source retrieval metadata lives in [data/sources](../data/sources/README.md).
 
 ## Pinned snapshot
 
@@ -20,12 +28,12 @@ Retrieved 2026-10-18. The generated manifest is authoritative for exact source S
 - KANJIDIC2's JLPT field is the pre-2010 1–4 level, not the current N1–N5 system; the UI labels it accordingly. EDRDG says no official character lists are available for the new levels.
 - Vocabulary links are built from exact codepoints in each JMdict written form. Reading restrictions and `re_nokanji` are retained; unmatched vocabulary entries remain in `vocabulary.json`.
 - KanjiVG paths are emitted only when the filename codepoint agrees with the primary embedded character and stroke numbering is contiguous. `kanji/06a45.svg` names U+6A45 (橅) but embeds 機; it is rejected and recorded in the manifest rather than attached to either character.
-- The app loads compact prioritized examples; the full 53 MB JMdict JSON source-derived index is retained locally for reproducible data use and is not part of the initial browser bundle.
-- No KLC course text, Outlier Dictionary data, or reference-app SRS records are included. The app makes no claim of compatibility with the reference app's scheduler.
+- The import writes both prioritized examples and the complete JMdict JSON index.
+- This independent import excludes KLC course text, Outlier Dictionary data and study records.
 
 ## Bundled documentation and license copies
 
-Script-free copies of the upstream project documentation and license terms are included in `public/licenses/` and linked from the app Sources view. They were retrieved on 2026-10-18; scripts, stylesheets, and remote assets were removed so these local reference pages do not execute source-site code or fetch external resources.
+Script-free copies of the upstream project documentation and license terms are in [docs/licenses](licenses/). They were retrieved on 2026-10-18 with scripts, stylesheets and remote assets removed.
 
 | Bundled file | Official source | SHA-256 |
 | --- | --- | --- |
@@ -39,12 +47,10 @@ Script-free copies of the upstream project documentation and license terms are i
 
 ## Rebuild and updates
 
-Run `python scripts/ingest_data.py` to validate the pinned input hashes and deterministically rebuild `src/data/generated`. The importer stops on malformed or duplicate IDs, bad references/restrictions, corrupt source files, and output validation failures. It records a rejected source mismatch without emitting that path.
+Run `python scripts/ingest_data.py` to validate the pinned input hashes and deterministically rebuild `data/generated`. The importer stops on malformed or duplicate IDs, bad references/restrictions, corrupt source files, and output validation failures. It records a rejected source mismatch without emitting that path.
 
 Source SHA-256: KANJIDIC2 `6182a700e08a8f6a6646529b77f84f0d963ed33cd5c7516ff19e4ee642345446`; JMdict NG `ca7086849b084fa4d8fb799e0ce0ee90c108ee5612243deb2c4d19e1117a16d1`; KanjiVG `b5df6cd2bc249dd49b8041eb99e38ba9f8dc6b9ea57962a80084b4a315d1a7fc`.
 
 Generated SHA-256: `kanji.json` `8e4cdc58ec43d08007e26ec4cabf233ebdee211d97ea243c76b9492d55b5d44a`; `vocabulary.json` `3fc2e5b7bddcfd30f2854e5c5e3ea4c0aaabd7484f7bda0d304c5df473871639`; `example-vocabulary.json` `28ca61dfad692ebba1c9200bc353497cde56020e7ff99063e1b7e12cdf49eb26`; `strokes.json` `da83593dff02889fff81cf5c19f7be16959e210a7029730f94a561d8c28fa00b`.
-
-`npm run build` succeeded on 2026-10-18 with TypeScript and Vite 8.3.4. The Vite bundle keeps the language JSON as separate same-origin assets; only the small application JS/CSS is compiled into the main bundle. Build output includes two non-fatal `use client` directive notices from `lucide-react`.
 
 EDRDG requires a procedure for updating the dictionaries at least monthly. Refresh the EDRDG snapshots from their official feeds and the KanjiVG archive from its official releases; update `data/sources/metadata.json` with the retrieval date, release, URL, and SHA-256, regenerate the data, review all diagnostics and licenses, and ship the updated source manifest. The ordinary app build never downloads sources.

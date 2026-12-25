@@ -7,6 +7,7 @@ import com.kanjiforge.app.domain.SessionSpec
 import kotlinx.serialization.Serializable
 
 @Serializable data object TodayRoute
+@Serializable data object RecallRoute
 @Serializable data class KanjiListRoute(
     val initialGrade: Int? = null,
     val initialRadical: Int? = null,
@@ -176,6 +177,7 @@ sealed interface ExternalLaunchRequest {
 
 enum class AppRouteKey {
     TODAY,
+    RECALL,
     KANJI_LIST,
     KANJI_DETAIL,
     WORD_LIST,
@@ -212,6 +214,7 @@ data class TopBarConfig(
 )
 
 fun resolveChrome(routeKey: AppRouteKey): TopBarConfig = when (routeKey) {
+    AppRouteKey.RECALL -> TopBarConfig("Daily recall", isTopLevel = false, showSettings = false, showSearchFab = false)
     AppRouteKey.TODAY -> TopBarConfig("KanjiForge", isTopLevel = true, showSettings = true, showSearchFab = true)
     AppRouteKey.KANJI_LIST -> TopBarConfig("Kanji", isTopLevel = true, showSettings = true, showSearchFab = false)
     AppRouteKey.KANJI_DETAIL -> TopBarConfig("Character", isTopLevel = false, showSettings = true, showSearchFab = false)
@@ -242,6 +245,7 @@ fun resolveChrome(routeKey: AppRouteKey): TopBarConfig = when (routeKey) {
 }
 
 fun drawerSelectionFor(routeKey: AppRouteKey): AppRouteKey = when (routeKey) {
+    AppRouteKey.RECALL -> AppRouteKey.TODAY
     AppRouteKey.TODAY -> AppRouteKey.TODAY
     AppRouteKey.KANJI_LIST, AppRouteKey.KANJI_DETAIL -> AppRouteKey.KANJI_LIST
     AppRouteKey.WORD_LIST, AppRouteKey.WORD_DETAIL, AppRouteKey.WORD_SETS, AppRouteKey.WORD_QUIZ -> AppRouteKey.WORD_LIST

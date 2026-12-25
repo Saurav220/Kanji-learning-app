@@ -10,6 +10,7 @@ import kotlin.math.roundToInt
 
 @Serializable
 data class ForgeProfileState(
+    val practice: Map<String, PracticeResult> = emptyMap(),
     val bonusXp: Int = 0,
     val bestComboEver: Int = 0,
     val blitzBestScore: Int = 0,
@@ -193,7 +194,7 @@ object ForgeGamificationEngine {
         sessions: List<SessionRecord>,
         profile: ForgeProfileState,
     ): Int = (kanjiReviews.sumOf { it.repetitions.coerceAtLeast(1) * 10 } +
-        sessions.sumOf { it.correct.coerceAtLeast(0) * 2 } +
+        sessions.sumOf { it.studyXp } +
         profile.bonusXp.coerceAtLeast(0)).coerceAtLeast(0)
 
     fun computeGuidedLevel(totalXp: Int): GuidedLevelSummary {
@@ -470,7 +471,7 @@ object TanukiVoiceEngine {
         }
         return when {
             dueKanji == 0 && remainingNew == 0 -> TanukiMood.PROUD to
-                "$salutation Every goal for today is stamped. Fancy a quick Kanji Blitz for bonus XP?"
+                "$salutation You’re caught up on kanji for now. Take a break or try a round of Kanji Blitz."
             streakDays >= 7 && dueKanji > 0 -> TanukiMood.FIRE to
                 "$salutation $streakDays-day streak roaring! Clear $dueKanji due kanji to stay unstoppable."
             dueKanji > 0 -> TanukiMood.CHEERING to

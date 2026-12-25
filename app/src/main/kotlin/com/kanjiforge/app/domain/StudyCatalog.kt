@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -61,6 +62,7 @@ sealed interface TodayDashboardState {
         val vacationStartedAt: Long = 0L,
         val confusionCount: Int = 0,
         val guidedLevel: GuidedLevelSummary = GuidedStudyMetrics.computeLevel(emptyList(), emptyList()),
+        val trackedKanji: Map<String, KanjiMasteryTier> = emptyMap(),
         val masteryBuckets: List<IntervalBucket> = GuidedStudyMetrics.computeMasteryBuckets(emptyList()),
         val upcomingSchedule: List<UpcomingDaySlot> = emptyList(),
         val gradedReadingLevels: List<GradedReadingLevelProgress> = emptyList(),
@@ -74,6 +76,8 @@ sealed interface TodayDashboardState {
         val blitzBestScore: Int = 0,
         val radicalForgeSolved: Int = 0,
         val bestComboEver: Int = 0,
+        val recallPlan: RecallPlan = RecallPlan(),
+        val nextReviewLabel: String? = null,
     ) : TodayDashboardState {
         val nextSessionSize: Int
             get() = (if (dueKanji > 0) dueKanji else remainingNew).coerceAtMost(sessionLimit)
@@ -213,6 +217,7 @@ sealed interface KanjiDetailState {
         val cardState: CardState? = null,
         val similarKanji: List<KanjiSummary> = emptyList(),
         val outlierEntries: List<OutlierSummary> = emptyList(),
+        val practice: PracticeResult? = null,
         val familyAnalysis: KanjiFamilyAnalysis? = null,
     ) : KanjiDetailState
     data class Error(val message: String) : KanjiDetailState
@@ -366,6 +371,7 @@ class StudyCatalog(
     private data class ReadingCatalog(
         val levels: Map<Int, List<SentenceSummary>>,
         val characters: Set<String>,
+        val recallCharacters: Set<String>,
         val jlptRefs: Map<Int, List<SequenceKanjiRef>>,
         val radicalCount: Int,
     )
@@ -388,7 +394,10 @@ class StudyCatalog(
                 }
                 .take(100)
         }
-        ReadingCatalog(levels, reference.listKanjiCharacters(), refs, reference.countRadicals())
+        ReadingCatalog(
+            levels, reference.listKanjiCharacters(), reference.listKanjiCharacters(requireMeaning = true),
+            refs, reference.countRadicals(),
+        )
             .also { readingCache = it }
     }
 
@@ -507,7 +516,23 @@ class StudyCatalog(
             protectedDates = protectedDates,
         )
 
+        val recallPlan = RecallPlan.select(
+            available = extra.catalog.recallCharacters,
+            curriculum = (5 downTo 1).asSequence().flatMap { level ->
+                extra.jlptRefs[level].orEmpty().asSequence().map { it.character }
+            },
+            kanjiReviews = kanjiReviews,
+            hidden = hiddenKanjiIds,
+            remainingNew = remainingNew,
+            prefs = prefs,
+            now = now,
+        )
         TodayDashboardState.Ready(
+            recallPlan = recallPlan,
+            nextReviewLabel = if (recallPlan.practiceOnly && !prefs.vacationMode) {
+                kanjiReviews.asSequence().filter { it.id !in hiddenKanjiIds && it.dueAt > now }
+                    .minOfOrNull { it.dueAt }?.let { formatDueStatus(it, now, zone) }
+            } else null,
             sessionLimit = prefs.maxSessionSize.coerceIn(1, 200),
             dueKanji = kanjiReviews.count { it.dueAt <= now && it.id !in hiddenKanjiIds },
             dueWords = reviews.count { it.type == ReviewType.WORD && it.dueAt <= now && it.id !in hiddenWordIds },
@@ -524,6 +549,13 @@ class StudyCatalog(
             vacationStartedAt = prefs.vacationStartedAt,
             confusionCount = confusions.size,
             guidedLevel = guidedLevel,
+            trackedKanji = run {
+                val byId = kanjiReviews.associateBy { it.id }
+                val suspended = cardStates.filter { it.type == ReviewType.KANJI && it.suspended }.map { it.id }.toSet()
+                (byId.keys + profile.practice.keys).filterNot { it in suspended }
+                    .sortedByDescending { maxOf(byId[it]?.lastReviewedAt ?: 0L, profile.practice[it]?.at ?: 0L) }
+                    .associateWith { KanjiWallClassifier.classify(byId[it], false, profile.practice[it]) }
+            },
             masteryBuckets = masteryBuckets,
             upcomingSchedule = upcomingSchedule,
             gradedReadingLevels = gradedReadingLevels,
@@ -539,6 +571,9 @@ class StudyCatalog(
         ) as TodayDashboardState
     }.emitLoadingOnce(TodayDashboardState.Loading)
     }
+
+    suspend fun nextRecallPlan(): RecallPlan = observeTodayDashboard()
+        .filterIsInstance<TodayDashboardState.Ready>().first().recallPlan
 
     suspend fun ensureStreakShieldApplied() {
         val now = clock.millis()
@@ -651,11 +686,15 @@ class StudyCatalog(
                 )
             }
 
+            val profile = ForgeProfileCodec.decode(prefs.gamificationJson)
+            fun tier(character: String) = KanjiWallClassifier.classify(
+                kanjiByChar[character], character in suspendedKanjiIds, profile.practice[character],
+            )
             val mastery = (5 downTo 1).mapNotNull { level ->
                 val refs = jlptRefs[level].orEmpty()
                 if (refs.isEmpty()) return@mapNotNull null
-                val studied = refs.count { it.character in kanjiByChar }
-                val mature = refs.count { (kanjiByChar[it.character]?.intervalDays ?: 0.0) >= 21.0 }
+                val studied = refs.count { it.character in kanjiByChar || it.character in profile.practice }
+                val mature = refs.count { tier(it.character) == KanjiMasteryTier.MATURE }
                 JlptMasterySummary(
                     level = level,
                     total = refs.size,
@@ -703,10 +742,9 @@ class StudyCatalog(
                 weeks = 16,
             )
 
-            val profile = ForgeProfileCodec.decode(prefs.gamificationJson)
             val totalXp = ForgeGamificationEngine.totalXp(kanjiReviews, sessions, profile)
             val forgeRank = ForgeGamificationEngine.rankForXp(totalXp)
-            val matureTotal = kanjiReviews.count { it.intervalDays >= 21.0 }
+            val matureTotal = kanjiReviews.count { tier(it.id) == KanjiMasteryTier.MATURE }
             val protectedDates = ForgeGamificationEngine.protectedDatesSet(profile)
             val effectiveActiveDates = activeDates + protectedDates.filter { !it.isAfter(today) }
             val (effectiveCurrentStreak, effectiveLongestStreak) = computeStreaks(effectiveActiveDates, today)
@@ -1022,7 +1060,7 @@ class StudyCatalog(
                 allCardStates = extra[4] as List<CardState>,
             )
         }
-        return combine(detailFlow, userSnapshotFlow, clockTick) { bundle, user, now ->
+        return combine(detailFlow, userSnapshotFlow, clockTick, store.preferences) { bundle, user, now, prefs ->
             val detail = bundle.detail ?: return@combine KanjiDetailState.NotFound
             val kanjiReviewsByChar = user.reviews.filter { it.type == ReviewType.KANJI }.associateBy { it.id }
             val suspendedChars = user.allCardStates
@@ -1055,6 +1093,7 @@ class StudyCatalog(
                 cardState = user.cardState,
                 similarKanji = bundle.similar,
                 outlierEntries = bundle.outlier,
+                practice = ForgeProfileCodec.decode(prefs.gamificationJson).practice[detail.summary.character],
                 familyAnalysis = familyAnalysis,
             ) as KanjiDetailState
         }.emitLoadingOnce(KanjiDetailState.Loading)
@@ -1356,7 +1395,8 @@ class StudyCatalog(
             val summaries = reference.getKanjiSummaries(allChars)
             refsByLevel to summaries
         }
-        return combine(deckFlow, store.reviews, store.cardStates, clockTick) { (refsByLevel, summaries), reviews, cardStates, now ->
+        return combine(deckFlow, store.reviews, store.cardStates, clockTick, store.preferences) { (refsByLevel, summaries), reviews, cardStates, now, prefs ->
+            val practice = ForgeProfileCodec.decode(prefs.gamificationJson).practice
             val kanjiReviews = reviews.filter { it.type == ReviewType.KANJI }.associateBy { it.id }
             val suspended = cardStates.filter { it.type == ReviewType.KANJI && it.suspended }.map { it.id }.toSet()
             val buried = cardStates.filter { it.type == ReviewType.KANJI && it.isBuried(now) }.map { it.id }.toSet()
@@ -1364,7 +1404,7 @@ class StudyCatalog(
             val tiles = refsByLevel.entries.flatMap { (level, refs) ->
                 refs.map { ref ->
                     val review = kanjiReviews[ref.character]
-                    val tier = KanjiWallClassifier.classify(review, ref.character in suspended)
+                    val tier = KanjiWallClassifier.classify(review, ref.character in suspended, practice[ref.character])
                     val isDue = review != null && review.dueAt <= now && ref.character !in suspended && ref.character !in buried
                     KanjiWallTile(
                         code = ref.code,

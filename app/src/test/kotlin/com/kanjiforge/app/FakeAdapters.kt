@@ -343,7 +343,8 @@ class FakeReferenceCatalog : ReferenceCatalog {
         return matching.distinctBy { it.id }.take(limit)
     }
 
-    override suspend fun listKanjiCharacters() = kanjiList.map { it.character }.toSet()
+    override suspend fun listKanjiCharacters(requireMeaning: Boolean) =
+        kanjiList.filter { !requireMeaning || it.meaning.isNotBlank() }.map { it.character }.toSet()
 
     override suspend fun countTotalKanji(): Int = kanjiList.size
 

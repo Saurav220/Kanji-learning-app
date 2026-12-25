@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,13 +68,17 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 
+@Composable
+internal fun buildingColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFF8CBDFC) else Color(0xFF255A98)
+
 enum class WallTierFilter(val label: String) {
     ALL("All"),
     DUE("Due"),
-    MATURE("Mature"),
-    YOUNG("Young"),
+    MATURE("Learned"),
+    YOUNG("Building"),
     LEARNING("Learning"),
-    TROUBLE("Trouble"),
+    TROUBLE("Needs work"),
     UNSEEN("Unseen"),
 }
 
@@ -156,7 +161,7 @@ fun KanjiWallScreen(
             ScreenHeading(
                 "MASTERY MAP",
                 "Kanji wall",
-                "Every character colored by live FSRS-5 memory strength. Tap any tile to open or study.",
+                "Colors show review progress and recent practice. An orange border means a review is due.",
             )
         }
 
@@ -206,7 +211,7 @@ fun KanjiWallScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    "${content.matureCount} mature · ${content.dueCount} due",
+                                    "${content.matureCount} learned · ${content.dueCount} due",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -290,9 +295,9 @@ private fun WallKanjiTileCell(
             border = colors.ratingGood.copy(alpha = 0.55f)
         }
         KanjiMasteryTier.YOUNG -> {
-            bg = colors.modeWritingAccent.copy(alpha = 0.16f)
-            fg = MaterialTheme.colorScheme.onSurface
-            border = colors.modeWritingAccent.copy(alpha = 0.40f)
+            bg = buildingColor().copy(alpha = 0.16f)
+            fg = buildingColor()
+            border = buildingColor().copy(alpha = 0.40f)
         }
         KanjiMasteryTier.LEARNING -> {
             bg = colors.modeQuizAccent.copy(alpha = 0.18f)
@@ -347,10 +352,10 @@ private fun WallKanjiTileCell(
 private fun WallLegendRow() {
     val colors = KanjiForgeTheme.colors
     val items = listOf(
-        "Mature" to colors.ratingGood,
-        "Young" to colors.modeWritingAccent,
+        "Learned" to colors.ratingGood,
+        "Building" to buildingColor(),
         "Learning" to colors.modeQuizAccent,
-        "Trouble" to MaterialTheme.colorScheme.error,
+        "Needs work" to MaterialTheme.colorScheme.error,
         "Due ring" to MaterialTheme.colorScheme.primary,
     )
     FlowRow(

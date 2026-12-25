@@ -1,5 +1,7 @@
 package com.kanjiforge.app.ui.arcade
 
+import com.kanjiforge.app.domain.SessionActivity
+import com.kanjiforge.app.domain.ArcadeSession
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.data.reference.ReferenceCatalog
@@ -76,6 +78,7 @@ class TwinDuelController(
     val state: StateFlow<TwinDuelUiState> = _state.asStateFlow()
 
     private var rounds: List<TwinDuelRound> = emptyList()
+    private val session = ArcadeSession(SessionActivity.DUEL)
     private var currentIndex = 0
     private var showReadings = true
     private var combo = 0
@@ -159,6 +162,7 @@ class TwinDuelController(
                 }
 
                 rounds = built
+                session.start(clock.millis())
                 _state.value = TwinDuelUiState.Playing(
                     index = 0,
                     total = rounds.size,
@@ -194,6 +198,7 @@ class TwinDuelController(
         }
         val contrast = rival?.let { MnemonicStoryEngine.buildTwinContrast(target, it) }
 
+        session.answer(target.summary.character, isCorrect, clock.millis())
         if (isCorrect) {
             combo += 1
             if (combo > maxCombo) maxCombo = combo
@@ -253,8 +258,10 @@ class TwinDuelController(
     }
 
     private fun finishDuel() {
+        val now = clock.millis()
+        val record = session.finish(now, rounds.size, wins) ?: return
         scope.launch {
-            val now = clock.millis()
+            if (record.total > 0) store.finishSession(record)
             val today = Instant.ofEpochMilli(now).atZone(clock.zone).toLocalDate()
             val prefs = store.preferences.first()
             val reviews = store.reviews.first().filter { it.type == ReviewType.KANJI }
@@ -263,7 +270,7 @@ class TwinDuelController(
             val matureCount = reviews.count { it.intervalDays >= 21.0 }
 
             val update = ForgeGamificationEngine.recordActivity(
-                currentProfile = oldProfile,
+                currentProfile = session.withResults(oldProfile),
                 today = today,
                 reviewedDelta = rounds.size,
                 maxComboHit = maxCombo,

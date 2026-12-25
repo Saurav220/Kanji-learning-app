@@ -1,5 +1,7 @@
 package com.kanjiforge.app.ui.arcade
 
+import com.kanjiforge.app.domain.SessionActivity
+import com.kanjiforge.app.domain.ArcadeSession
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.data.reference.ReferenceCatalog
@@ -150,6 +152,7 @@ class KanjiBlitzController(
     private var advanceJob: Job? = null
     private var pool: List<KanjiSummary> = emptyList()
     private var candidateInfoByCode: Map<Int, QuizCandidateInfo> = emptyMap()
+    private val session = ArcadeSession(SessionActivity.BLITZ)
     private var questionIndex = 0
     private var score = 0
     private var combo = 0
@@ -236,6 +239,7 @@ class KanjiBlitzController(
                     includeSentences = false,
                 )
                 val firstQ = buildQuestion(0)
+                session.start(clock.millis())
                 _state.value = KanjiBlitzUiState.Playing(
                     question = firstQ,
                     timeLeftMs = timeLeftMs,
@@ -264,6 +268,7 @@ class KanjiBlitzController(
         val isCorrect = option == q.correctOption
         val now = clock.millis()
 
+        session.answer(q.target.character, isCorrect, now)
         if (isCorrect) {
             combo += 1
             if (combo > maxCombo) maxCombo = combo
@@ -400,8 +405,10 @@ class KanjiBlitzController(
         val finalXp = xpEarned
         val missedList = missedByCode.values.toList()
 
+        val now = clock.millis()
+        val record = session.finish(now, finalCorrect + finalWrong, finalCorrect) ?: return
         scope.launch {
-            val now = clock.millis()
+            if (record.total > 0) store.finishSession(record)
             val today = Instant.ofEpochMilli(now).atZone(clock.zone).toLocalDate()
             val prefs = store.preferences.first()
             val reviews = store.reviews.first().filter { it.type == ReviewType.KANJI }
@@ -411,7 +418,7 @@ class KanjiBlitzController(
             val matureCount = reviews.count { it.intervalDays >= 21.0 }
 
             val update = ForgeGamificationEngine.recordActivity(
-                currentProfile = oldProfile,
+                currentProfile = session.withResults(oldProfile),
                 today = today,
                 reviewedDelta = finalCorrect + finalWrong,
                 maxComboHit = finalMaxCombo,

@@ -14,8 +14,8 @@ android {
         applicationId = "com.kanjiforge.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.4.1"
+        versionCode = 11
+        versionName = "1.5.0"
     }
 
     buildTypes {
@@ -39,6 +39,7 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a")
+            if (providers.gradleProperty("includeEmulator").isPresent) include("x86_64")
             isUniversalApk = false
         }
     }

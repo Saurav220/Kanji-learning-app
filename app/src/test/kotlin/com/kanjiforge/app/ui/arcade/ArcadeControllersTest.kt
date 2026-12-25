@@ -1,5 +1,7 @@
 package com.kanjiforge.app.ui.arcade
 
+import com.kanjiforge.app.domain.SessionActivity
+import com.kanjiforge.app.domain.studyXp
 import com.kanjiforge.app.FakeReferenceCatalog
 import com.kanjiforge.app.FakeStudyStore
 import com.kanjiforge.app.MutableClock
@@ -90,6 +92,11 @@ class ArcadeControllersTest {
         controller.expireTimerForTest()
         advanceUntilIdle()
         val finished = controller.state.value as KanjiBlitzUiState.Finished
+        val session = store._sessions.value.single()
+        assertEquals(SessionActivity.BLITZ, SessionActivity.fromId(session.id))
+        assertEquals(0, session.studyXp)
+        assertEquals(finished.correctCount + finished.wrongCount, session.total)
+        assertEquals(finished.correctCount, session.correct)
         assertTrue(finished.isNewBest)
         assertEquals(10, finished.score)
         val savedProfile = ForgeProfileCodec.decode(store._preferences.value.gamificationJson)
@@ -148,6 +155,13 @@ class ArcadeControllersTest {
         controller.nextPuzzle()
         advanceUntilIdle()
         val finished = controller.state.value as RadicalForgeUiState.Finished
+        val session = store._sessions.value.single()
+        assertEquals(SessionActivity.FORGE, SessionActivity.fromId(session.id))
+        assertEquals(0, session.studyXp)
+        assertEquals(finished.total, session.total)
+        assertEquals(finished.perfectCount, session.correct)
+        val practice = ForgeProfileCodec.decode(store._preferences.value.gamificationJson).practice
+        assertEquals(false, practice[playing.puzzle.detail.summary.character]?.correct)
         assertEquals(1, finished.forgedCount)
         assertEquals(1, ForgeProfileCodec.decode(store._preferences.value.gamificationJson).radicalForgeSolved)
     }
@@ -183,6 +197,13 @@ class ArcadeControllersTest {
         controller.nextRound()
         advanceUntilIdle()
         val finished = controller.state.value as TwinDuelUiState.Finished
+        val session = store._sessions.value.single()
+        assertEquals(SessionActivity.DUEL, SessionActivity.fromId(session.id))
+        assertEquals(0, session.studyXp)
+        assertEquals(finished.total, session.total)
+        assertEquals(finished.wins, session.correct)
+        val practice = ForgeProfileCodec.decode(store._preferences.value.gamificationJson).practice
+        assertEquals(true, practice["待"]?.correct)
         assertEquals(1, finished.wins)
         assertEquals(1, ForgeProfileCodec.decode(store._preferences.value.gamificationJson).twinDuelWins)
     }

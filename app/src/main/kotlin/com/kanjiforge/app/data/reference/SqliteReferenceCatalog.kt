@@ -229,7 +229,7 @@ class SqliteReferenceCatalog private constructor(
         val words = handle.rawQuery(
             "SELECT w.id,w.forms_json,w.readings_json,w.romaji_json,w.glosses_json,w.tags_json,w.jlpt,w.common,w.translation,w.notes " +
                 "FROM kanji_word l JOIN words w ON w.id=l.word_id WHERE l.kanji_code=? " +
-                "ORDER BY w.common DESC,w.jlpt IS NULL,w.jlpt,w.id LIMIT 24",
+                "ORDER BY w.common DESC,w.jlpt DESC,w.id LIMIT 24",
             arrayOf(code.toString()),
         ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.toWordSummary()) } }
         val linkedSentences = handle.rawQuery(
@@ -298,7 +298,7 @@ class SqliteReferenceCatalog private constructor(
             if (includeWords) {
                 handle.rawQuery(
                     "SELECT l.kanji_code,w.forms_json FROM kanji_word l JOIN words w ON w.id=l.word_id " +
-                        "WHERE l.kanji_code IN ($placeholders) ORDER BY w.common DESC,w.jlpt IS NULL,w.jlpt,w.id",
+                        "WHERE l.kanji_code IN ($placeholders) ORDER BY w.common DESC,w.jlpt DESC,w.id",
                     args,
                 ).use { cursor ->
                     while (cursor.moveToNext()) {
@@ -788,8 +788,9 @@ class SqliteReferenceCatalog private constructor(
         }
     }
 
-    override suspend fun listKanjiCharacters(): Set<String> = withContext(ioDispatcher) {
-        handle.rawQuery("SELECT character FROM kanji", null).use { cursor ->
+    override suspend fun listKanjiCharacters(requireMeaning: Boolean): Set<String> = withContext(ioDispatcher) {
+        val where = if (requireMeaning) "WHERE TRIM(COALESCE(NULLIF(meaning,''),translation,'')) <> ''" else ""
+        handle.rawQuery("SELECT character FROM kanji $where ORDER BY sequence IS NULL,sequence,code", null).use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.text(0)) }
         }
     }

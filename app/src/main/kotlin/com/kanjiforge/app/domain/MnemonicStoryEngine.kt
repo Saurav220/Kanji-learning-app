@@ -20,6 +20,11 @@ data class KanjiMemoryHook(
 object MnemonicStoryEngine {
 
     private val CURATED_STORIES: Map<String, String> = mapOf(
+        "一" to "One brush stroke sweeps from left to right. One line, one thing.",
+        "二" to "Two shelves, the shorter one on top. Count them as you draw.",
+        "三" to "Stack three lines. The shortest sits in the middle and the longest forms the base.",
+        "十" to "Cross the two strokes like the Roman numeral X standing upright. Both mean ten.",
+        "年" to "Picture a tree with a new branch for each year. Draw the long trunk down through the branches last.",
         "日" to "Picture the glowing sun boxed inside a wooden window frame — each crossing marks a bright new day.",
         "月" to "A slender crescent moon floating at night with two soft cloud bands drifting across it.",
         "木" to "A sturdy tree with a tall trunk, wide branches reaching out, and roots anchoring into soil.",
@@ -31,7 +36,7 @@ object MnemonicStoryEngine {
         "男" to "Strength (力) working across the rice field (田) marks a classic image of a man.",
         "女" to "A graceful figure kneeling in calm posture, representing woman.",
         "子" to "A baby swaddled in blankets with two tiny arms reaching happily upward.",
-        "安" to "A woman (女) resting safely beneath a cozy roof (宀) feels completely peaceful and cheap to keep.",
+        "安" to "A woman (女) comes home under a roof (宀) and breathes a sigh of relief. She’s safe.",
         "家" to "A roof (宀) sheltering a prized pig (豕) meant a wealthy, established family home.",
         "学" to "A child (子) under a schoolhouse roof (⺍冖) soaking up bright sparks of study and learning.",
         "校" to "A wooden (木) building where students cross paths (交) — your local school.",

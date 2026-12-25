@@ -60,6 +60,8 @@ import androidx.lifecycle.viewModelScope
 import com.kanjiforge.app.data.reference.model.KanjiSummary
 import com.kanjiforge.app.domain.KanjiDetailState
 import com.kanjiforge.app.domain.KanjiFamilyAnalysis
+import com.kanjiforge.app.domain.KanjiWallClassifier
+import com.kanjiforge.app.domain.studyLabel
 import com.kanjiforge.app.domain.KanjiMasteryTier
 import com.kanjiforge.app.domain.ReviewType
 import com.kanjiforge.app.domain.SessionMode
@@ -798,7 +800,7 @@ private fun GuidedStudyCard(
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val review = current.review
             SectionLabel(
-                title = "Guided study",
+                title = KanjiWallClassifier.classify(review, isSuspended, current.practice).studyLabel,
                 trailing = current.dueText?.let { due ->
                     {
                         Text(due, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
@@ -823,9 +825,13 @@ private fun GuidedStudyCard(
                     }
                 }
             }
+            current.practice?.let {
+                Text("Last practice · ${it.source} · " + if (it.correct) "Correct" else "Needs practice",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
             if (review == null) {
                 Text(
-                    "Not studied yet · this character is new to your review history.",
+                    "No scheduled reviews yet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

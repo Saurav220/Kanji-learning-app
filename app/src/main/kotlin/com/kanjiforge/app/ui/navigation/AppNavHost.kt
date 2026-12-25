@@ -159,6 +159,8 @@ import com.kanjiforge.app.ui.study.StudySetsScreen
 import com.kanjiforge.app.ui.study.StudySetsViewModel
 import com.kanjiforge.app.ui.theme.KanjiForgeTheme
 import com.kanjiforge.app.ui.today.TodayScreen
+import com.kanjiforge.app.ui.recall.RecallScreen
+import com.kanjiforge.app.ui.recall.RecallViewModel
 import com.kanjiforge.app.ui.today.TodayViewModel
 import com.kanjiforge.app.ui.words.WordDetailScreen
 import com.kanjiforge.app.ui.words.WordDetailViewModel
@@ -273,6 +275,7 @@ private fun AppShell(
     val chrome = resolveChrome(currentRouteKey)
     val context = LocalContext.current
     val isInStudyScreen = currentRouteKey == AppRouteKey.STUDY_SESSION ||
+        currentRouteKey == AppRouteKey.RECALL ||
         currentRouteKey == AppRouteKey.WORD_QUIZ ||
         currentRouteKey == AppRouteKey.KANA_PRACTICE ||
         currentRouteKey == AppRouteKey.RADICAL_PRACTICE ||
@@ -438,14 +441,16 @@ private fun AppShell(
             },
         ) {
             val colors = KanjiForgeTheme.colors
+            val homeWidth = 1152.dp
 
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = MaterialTheme.colorScheme.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
-                    Column {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         CenterAlignedTopAppBar(
+                            modifier = if (currentRouteKey == AppRouteKey.TODAY) Modifier.widthIn(max = homeWidth) else Modifier,
                             navigationIcon = {
                                 IconButton(
                                     onClick = {
@@ -455,6 +460,7 @@ private fun AppShell(
                                         } else {
                                             val activeExit = sessionExitHandler
                                             val inActiveQuiz = currentRouteKey == AppRouteKey.STUDY_SESSION ||
+                                                currentRouteKey == AppRouteKey.RECALL ||
                                                 currentRouteKey == AppRouteKey.WORD_QUIZ ||
                                                 currentRouteKey == AppRouteKey.KANA_PRACTICE ||
                                                 currentRouteKey == AppRouteKey.RADICAL_PRACTICE
@@ -520,7 +526,7 @@ private fun AppShell(
                 },
             ) { contentPadding ->
                         val maxContentWidth = when (currentRouteKey) {
-                            AppRouteKey.TODAY -> 1040.dp
+                            AppRouteKey.TODAY -> homeWidth
                             AppRouteKey.STUDY_SESSION,
                             AppRouteKey.WORD_QUIZ,
                             AppRouteKey.KANA_PRACTICE,
@@ -557,6 +563,7 @@ private fun AppShell(
                         val vm = rememberVm("today") { TodayViewModel(studyCatalog) }
                         TodayScreen(
                             viewModel = vm,
+                            onRecall = { navController.navigate(RecallRoute) { launchSingleTop = true } },
                             onStart = { mode, dueOnly ->
                                 launchSession(mode, if (dueOnly) SessionSpec.DueOnly else SessionSpec.DailyReview)
                             },
@@ -581,6 +588,7 @@ private fun AppShell(
                             onSentenceReader = { jlpt ->
                                 navController.navigate(SentenceReaderRoute(jlpt))
                             },
+                            onCharacter = { code -> navController.navigate(KanjiDetailRoute(code)) },
                             onKanjiWall = {
                                 navigateToTopLevel(KanjiWallRoute)
                             },
@@ -1117,6 +1125,20 @@ private fun AppShell(
                         )
                     }
 
+                    composable<RecallRoute> {
+                        val vm = rememberVm("recall") {
+                            RecallViewModel(reference, container.studyStore, container.clock, studyCatalog::nextRecallPlan)
+                        }
+                        RecallScreen(
+                            controller = vm.controller,
+                            registerExitHandler = { sessionExitHandler = it },
+                            onDone = {
+                                studyCatalog.refreshClock()
+                                navController.popBackStack()
+                            },
+                        )
+                    }
+
                     composable<KanjiBlitzRoute> { entry ->
                         val route = entry.toRoute<KanjiBlitzRoute>()
                         val vm = rememberVm("kanji-blitz-${route.initialJlpt}") {
@@ -1329,6 +1351,7 @@ private fun NavDestination.toAppRouteKey(): AppRouteKey = when {
     hasRoute<SentenceReaderRoute>() -> AppRouteKey.SENTENCE_READER
     hasRoute<KanjiWallRoute>() -> AppRouteKey.KANJI_WALL
     hasRoute<KanjiBlitzRoute>() -> AppRouteKey.KANJI_BLITZ
+    hasRoute<RecallRoute>() -> AppRouteKey.RECALL
     hasRoute<RadicalForgeRoute>() -> AppRouteKey.RADICAL_FORGE
     hasRoute<TwinDuelRoute>() -> AppRouteKey.TWIN_DUEL
     hasRoute<AudioCommuteRoute>() -> AppRouteKey.AUDIO_COMMUTE

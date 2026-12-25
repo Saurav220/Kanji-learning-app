@@ -60,6 +60,7 @@ fun KanjiDrawingPad(
     onDrawingChanged: (Boolean) -> Unit = {},
     drawBackground: Boolean = false,
     brushStyle: Boolean = LocalBrushStyle.current,
+    readOnly: Boolean = false,
 ) {
     val latestPaths by rememberUpdatedState(paths)
     val latestOnPathsChange by rememberUpdatedState(onPathsChange)
@@ -100,10 +101,10 @@ fun KanjiDrawingPad(
         .clip(DRAWING_PAD_SHAPE)
         .then(if (drawBackground) Modifier.background(MaterialTheme.colorScheme.surface) else Modifier)
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, DRAWING_PAD_SHAPE)
-        .semantics { contentDescription = "Kanji writing canvas" }
+        .semantics { contentDescription = if (readOnly) "Your drawing" else "Kanji writing canvas" }
         .onSizeChanged { canvasSize = it }
-        .pointerInput(canvasSize) {
-            if (canvasSize.width <= 0 || canvasSize.height <= 0) return@pointerInput
+        .pointerInput(canvasSize, readOnly) {
+            if (readOnly || canvasSize.width <= 0 || canvasSize.height <= 0) return@pointerInput
             val width = canvasSize.width.toFloat()
             val height = canvasSize.height.toFloat()
 

@@ -217,7 +217,7 @@ class GuidedStudyMetricsTest {
         assertEquals("—", empty.lastStudiedLabel)
         assertEquals(28, empty.days.size)
         assertEquals(today, empty.days.last().date)
-        assertEquals("No study history", GuidedStudyMetrics.formatStreakDaySummary(empty.days.last()))
+        assertEquals("No sessions this day", GuidedStudyMetrics.formatStreakDaySummary(empty.days.last()))
 
         val yesterdayActive = GuidedStudyMetrics.computeStreakMap(
             reviews = listOf(review("日").copy(lastReviewedAt = yesterdayMs)),
@@ -226,7 +226,7 @@ class GuidedStudyMetricsTest {
             zone = zone,
         )
         assertEquals(1, yesterdayActive.currentStreakDays)
-        assertEquals("昨日", yesterdayActive.lastStudiedLabel)
+        assertEquals("Yesterday", yesterdayActive.lastStudiedLabel)
         val yesterdayEntry = yesterdayActive.days[yesterdayActive.days.lastIndex - 1]
         assertTrue(yesterdayEntry.hasActivity)
         assertEquals("5 studied · 12秒", GuidedStudyMetrics.formatStreakDaySummary(yesterdayEntry))
@@ -260,6 +260,6 @@ class GuidedStudyMetricsTest {
             minStudyMillisPerDay = 600_000L,
         )
         assertEquals(1, targetRequired.currentStreakDays)
-        assertEquals("昨日", targetRequired.lastStudiedLabel)
+        assertEquals("Yesterday", targetRequired.lastStudiedLabel)
     }
 }

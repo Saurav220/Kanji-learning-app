@@ -66,6 +66,7 @@ import com.kanjiforge.app.domain.ForgeRank
 import com.kanjiforge.app.domain.JlptMasterySummary
 import com.kanjiforge.app.domain.ProgressState
 import com.kanjiforge.app.domain.SessionMode
+import com.kanjiforge.app.domain.SessionActivity
 import com.kanjiforge.app.domain.SessionRecord
 import com.kanjiforge.app.domain.StudyCatalog
 import com.kanjiforge.app.domain.TroubleKanjiItem
@@ -357,7 +358,7 @@ private fun JlptMasteryCard(
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionLabel(
                 title = "JLPT mastery",
-                badge = "21d+ mature",
+                badge = "21d+ learned",
                 trailing = {
                     TextButton(onClick = {
                         haptics(KanjiHaptic.TAP)
@@ -380,7 +381,7 @@ private fun JlptMasteryCard(
                         )
                         Spacer(Modifier.weight(1f))
                         Text(
-                            "${item.studied}/${item.total} studied · ${item.mature} mature",
+                            "${item.studied}/${item.total} studied · ${item.mature} learned",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -488,7 +489,7 @@ private fun SessionRow(item: SessionRecord) {
     val colors = KanjiForgeTheme.colors
     val (icon, accent, modeLabel) = when (item.mode) {
         SessionMode.CARDS -> Triple(KanjiIcons.Outlined.AutoStories, colors.modeCardsAccent, "Flashcards")
-        SessionMode.QUIZ -> Triple(KanjiIcons.Outlined.Quiz, colors.modeQuizAccent, "Multiple choice")
+        SessionMode.QUIZ -> Triple(KanjiIcons.Outlined.Quiz, colors.modeQuizAccent, SessionActivity.fromId(item.id)?.label ?: "Multiple choice")
         SessionMode.WRITING -> Triple(KanjiIcons.Outlined.Gesture, colors.modeWritingAccent, "Writing practice")
     }
     val accuracy = if (item.total > 0) ((item.correct.toFloat() / item.total) * 100f).roundToInt() else 0
